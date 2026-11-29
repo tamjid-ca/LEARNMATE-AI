@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useUIPreferences } from '@/components/providers/app-providers';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -12,6 +13,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { notify } from '@/lib/ui/toast';
 import type {
   DifficultyLevel,
   QuestionType,
@@ -156,9 +158,9 @@ export default function StudentQuizzesPage() {
   const loadInitialData = useCallback(async () => {
     try {
       const [currRes, quizRes, matRes] = await Promise.all([
-        fetch('/api/v1/curriculum?limit=50'),
-        fetch('/api/v1/quizzes?limit=25'),
-        fetch('/api/v1/materials?limit=20'),
+        fetch('/api/v1/curriculum?limit=50', { credentials: 'include' }),
+        fetch('/api/v1/quizzes?limit=25', { credentials: 'include' }),
+        fetch('/api/v1/materials?limit=20', { credentials: 'include' }),
       ]);
 
       if (currRes.ok) {
@@ -260,6 +262,7 @@ export default function StudentQuizzesPage() {
       const res = await fetch('/api/v1/quizzes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify(payload),
       });
       const json = await res.json();
@@ -352,6 +355,7 @@ export default function StudentQuizzesPage() {
       const res = await fetch(`/api/v1/attempts/${activeAttempt.id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           ...(elapsedSeconds ? { durationSeconds: elapsedSeconds } : {}),
           responses,
@@ -360,7 +364,9 @@ export default function StudentQuizzesPage() {
 
       const json = await res.json();
       if (!res.ok || !json.success) {
-        setErrorMessage(json.error?.message || 'Failed to submit quiz attempt');
+        const msg = json.error?.message || 'Failed to submit quiz attempt';
+        setErrorMessage(msg);
+        notify.error(msg);
         return;
       }
 
@@ -369,11 +375,41 @@ export default function StudentQuizzesPage() {
       setWeakTopics(json.data.weakTopics ?? []);
       setRecommendedMaterials(json.data.recommendedMaterials ?? []);
       setRemainingSeconds(null);
+      notify.success(
+        `Scored ${json.data.attempt?.scoreEarned ?? 0} / ${json.data.attempt?.totalPointsPossible ?? 0} (${json.data.attempt?.accuracyPercent ?? 0}%)`,
+      );
       void loadInitialData();
     } catch {
       setErrorMessage('Network error while submitting attempt');
+      notify.error('Network error while submitting attempt');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleViewAttemptResult = async (attemptId: string) => {
+    setLoading(true);
+    setErrorMessage(null);
+    try {
+      const res = await fetch(`/api/v1/attempts/${attemptId}`, {
+        credentials: 'include',
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setErrorMessage(json.error?.message || 'Could not load quiz attempt result');
+        return;
+      }
+      setActiveQuiz(json.data.quiz);
+      setActiveAttempt(json.data.attempt);
+      setActiveQuestions(json.data.questions ?? []);
+      setWeakTopics(json.data.weakTopics ?? []);
+      setRecommendedMaterials([]);
+      setRemainingSeconds(null);
+      setCurrentQuestionIndex(0);
+    } catch {
+      setErrorMessage('Network error loading attempt results');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -384,6 +420,7 @@ export default function StudentQuizzesPage() {
       const res = await fetch('/api/v1/attempts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ quizId }),
       });
       const json = await res.json();
@@ -741,14 +778,26 @@ export default function StudentQuizzesPage() {
                           : 'Not submitted yet'}
                       </p>
                     </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void handleRetryQuiz(q.id)}
-                      disabled={loading}
-                    >
-                      {isBn ? 'আবার দিন' : 'Retry'}
-                    </Button>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {q.latestAttemptId && q.attemptCount && q.attemptCount > 0 ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => void handleViewAttemptResult(q.latestAttemptId!)}
+                          disabled={loading}
+                        >
+                          {isBn ? 'ফলাফল' : 'Results'}
+                        </Button>
+                      ) : null}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void handleRetryQuiz(q.id)}
+                        disabled={loading}
+                      >
+                        {isBn ? 'আবার দিন' : 'Retry'}
+                      </Button>
+                    </div>
                   </div>
                 ))
               )}
@@ -991,6 +1040,37 @@ export default function StudentQuizzesPage() {
                     </div>
                   </CardHeader>
                   <CardContent className="space-y-4">
+                    {/* Summary Metric Grid */}
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                      <div className="rounded-lg border border-border bg-muted/30 p-3">
+                        <div className="text-[11px] uppercase text-muted-foreground">Score</div>
+                        <div className="mt-0.5 text-lg font-bold">
+                          {activeAttempt.scoreEarned} / {activeAttempt.totalPointsPossible}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-border bg-muted/30 p-3">
+                        <div className="text-[11px] uppercase text-muted-foreground">Accuracy</div>
+                        <div className="mt-0.5 text-lg font-bold text-primary">
+                          {activeAttempt.accuracyPercent}%
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-border bg-muted/30 p-3">
+                        <div className="text-[11px] uppercase text-muted-foreground">Correct</div>
+                        <div className="mt-0.5 text-lg font-bold text-emerald-600 dark:text-emerald-400">
+                          {activeAttempt.responses.filter((r) => r.isCorrect).length} /{' '}
+                          {activeQuestions.length}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-border bg-muted/30 p-3">
+                        <div className="text-[11px] uppercase text-muted-foreground">Duration</div>
+                        <div className="mt-0.5 text-lg font-bold">
+                          {typeof activeAttempt.durationSeconds === 'number'
+                            ? `${activeAttempt.durationSeconds}s`
+                            : '—'}
+                        </div>
+                      </div>
+                    </div>
+
                     {/* Weak Topics & Recommended Revision */}
                     {weakTopics.length > 0 ? (
                       <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3.5 text-xs">
@@ -999,10 +1079,27 @@ export default function StudentQuizzesPage() {
                             ? 'শনাক্তকৃত দুর্বল টপিকসমূহ (<60% নির্ভুলতা — FR-QUIZ-015):'
                             : 'Identified Weak Topics (<60% Accuracy — FR-QUIZ-015):'}
                         </p>
-                        <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                        <ul className="mt-2 space-y-2">
                           {weakTopics.map((wt) => (
-                            <li key={wt.id}>
-                              <span className="font-medium">{wt.title}</span> ({wt.code})
+                            <li
+                              key={wt.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded border border-border/60 bg-background/80 px-2.5 py-2"
+                            >
+                              <span>
+                                <span className="font-medium">{wt.title}</span> ({wt.code})
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <Link href={`/tutor?topicId=${encodeURIComponent(wt.id)}`}>
+                                  <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]">
+                                    Review in AI Tutor
+                                  </Button>
+                                </Link>
+                                <Link href={`/materials?topicId=${encodeURIComponent(wt.id)}&mode=create`}>
+                                  <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]">
+                                    Create Notes
+                                  </Button>
+                                </Link>
+                              </div>
                             </li>
                           ))}
                         </ul>
@@ -1015,15 +1112,21 @@ export default function StudentQuizzesPage() {
                             </p>
                             <div className="mt-1 flex flex-wrap gap-1.5">
                               {recommendedMaterials.map((rm) => (
-                                <Badge key={rm.id} variant="secondary">
-                                  {rm.title}
-                                </Badge>
+                                <Link key={rm.id} href="/materials">
+                                  <Badge variant="secondary">{rm.title}</Badge>
+                                </Link>
                               ))}
                             </div>
                           </div>
                         ) : null}
                       </div>
-                    ) : null}
+                    ) : (
+                      <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+                        {isBn
+                          ? 'কোনো দুর্বল টপিক শনাক্ত হয়নি — সকল মূল্যায়িত টপিকে >= ৬০% নির্ভুলতা অর্জিত হয়েছে!'
+                          : 'No weak topics detected — all evaluated topics scored 60% or higher!'}
+                      </div>
+                    )}
 
                     {/* Question-by-question solution breakdown */}
                     <div className="space-y-3">
@@ -1031,6 +1134,17 @@ export default function StudentQuizzesPage() {
                         const resp = activeAttempt.responses.find(
                           (r) => r.questionId === q.id,
                         );
+                        const formatOptList = (ids: string[] | undefined) => {
+                          if (!ids || ids.length === 0) return 'None';
+                          return ids
+                            .map((id) => {
+                              const opt = q.options.find(
+                                (o) => o.id.trim().toLowerCase() === id.trim().toLowerCase(),
+                              );
+                              return opt ? `${opt.id}. ${opt.text}` : id;
+                            })
+                            .join(' | ');
+                        };
                         return (
                           <div
                             key={q.id}
@@ -1063,14 +1177,23 @@ export default function StudentQuizzesPage() {
                                     {resp.aiEvaluationFeedback}
                                   </p>
                                 ) : null}
+                                {q.expectedShortAnswerRubric ? (
+                                  <p>
+                                    <strong>Rubric Key:</strong> {q.expectedShortAnswerRubric}
+                                  </p>
+                                ) : null}
                               </div>
                             ) : (
-                              <p className="text-muted-foreground">
-                                <strong>Selected:</strong>{' '}
-                                {(resp?.selectedOptionIds ?? []).join(', ') || 'None'} ·{' '}
-                                <strong>Correct:</strong>{' '}
-                                {(q.correctOptionIds ?? []).join(', ')}
-                              </p>
+                              <div className="space-y-1 text-muted-foreground">
+                                <p>
+                                  <strong>Your Selection:</strong>{' '}
+                                  {formatOptList(resp?.selectedOptionIds)}
+                                </p>
+                                <p className="text-emerald-700 dark:text-emerald-300">
+                                  <strong>Correct Answer:</strong>{' '}
+                                  {formatOptList(q.correctOptionIds)}
+                                </p>
+                              </div>
                             )}
 
                             {q.explanation ? (

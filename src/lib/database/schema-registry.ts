@@ -685,6 +685,9 @@ export const SCHEMA_REGISTRY: Record<CollectionName, CollectionBlueprint> = {
       byteSize: { type: 'Number', required: true },
       storageProvider: { type: 'String', required: true, enumValues: ['vercel_blob', 'local_disk'] },
       storageKey: { type: 'String', required: true },
+      blobUrl: { type: 'String' },
+      contentSha256: { type: 'String' },
+      ingestionJobId: { type: 'ObjectId', ref: 'aiJobs' },
       processingStatus: {
         type: 'String',
         required: true,
@@ -715,6 +718,7 @@ export const SCHEMA_REGISTRY: Record<CollectionName, CollectionBlueprint> = {
         description: 'User document library & ingestion status list',
       },
       { fields: { processingStatus: 1, updatedAt: 1 }, description: 'Background job queue polling' },
+      { fields: { userId: 1, contentSha256: 1 }, sparse: true, description: 'Duplicate document fingerprint lookup' },
     ],
   },
 

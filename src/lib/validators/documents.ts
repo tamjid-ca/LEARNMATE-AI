@@ -29,10 +29,30 @@ export const uploadDocumentPayloadSchema = z
   })
   .strict();
 
+export const blobCompleteUploadSchema = z
+  .object({
+    mode: z.literal('blob_complete').default('blob_complete'),
+    title: z.string().trim().min(2).max(180),
+    originalFilename: z.string().trim().min(3).max(240),
+    mimeType: z.enum([
+      'application/pdf',
+      'text/plain',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    ]),
+    byteSize: z.coerce.number().int().min(1).max(MAX_UPLOAD_BYTES),
+    storageKey: z.string().trim().min(3).max(500),
+    blobUrl: z.string().trim().url().max(1200),
+    subjectId: z.string().trim().min(2).max(64).optional(),
+    chapterId: z.string().trim().min(2).max(64).optional(),
+    topicId: z.string().trim().min(2).max(64).optional(),
+  })
+  .strict();
+
 export const documentQaSchema = z
   .object({
     action: z.literal('qa').default('qa'),
     question: z.string().trim().min(3).max(2000),
+    documentIds: z.array(z.string().trim().min(1).max(64)).max(8).optional(),
     language: z.enum(LANGUAGES).default('en'),
     topK: z.coerce.number().int().min(1).max(8).default(4),
   })

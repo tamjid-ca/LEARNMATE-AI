@@ -6,6 +6,7 @@ import {
   deleteDocumentForStudent,
   generateDerivativeFromDocumentForStudent,
   getDocumentDetailForStudent,
+  retryDocumentIngestionForStudent,
 } from '@/modules/documents/document-service';
 
 export const runtime = 'nodejs';
@@ -33,7 +34,12 @@ export async function POST(
     const actor = resolveActorFromHeaders(request.headers);
     const { documentId } = await context.params;
     const body = (await request.json()) as Record<string, unknown>;
-    const action = body.action === 'generate' ? 'generate' : 'qa';
+    const action =
+      body.action === 'generate'
+        ? 'generate'
+        : body.action === 'retry'
+          ? 'retry'
+          : 'qa';
 
     const data =
       action === 'generate'
@@ -41,10 +47,12 @@ export async function POST(
             ...body,
             action: 'generate',
           })
-        : await answerQuestionFromDocumentForStudent(actor, documentId, {
-            ...body,
-            action: 'qa',
-          });
+        : action === 'retry'
+          ? await retryDocumentIngestionForStudent(actor, documentId)
+          : await answerQuestionFromDocumentForStudent(actor, documentId, {
+              ...body,
+              action: 'qa',
+            });
 
     return NextResponse.json(okEnvelope(data), { status: 200 });
   } catch (err) {

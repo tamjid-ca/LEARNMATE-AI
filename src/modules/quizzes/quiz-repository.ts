@@ -342,6 +342,7 @@ export class MongooseQuizRepository implements QuizRepository {
     const docs = await Model.find({
       quizId: new mongoose.Types.ObjectId(quizId),
     })
+      .select('+correctOptionIds +expectedShortAnswerRubric +explanation')
       .sort({ order: 1 })
       .lean();
     return docs.map(mapDocToQuestion);

@@ -3,6 +3,10 @@
  * Implements SRS Section 4.9 (FR-DOC-005..011), Section 4.13 (FR-AI-008), and ADR-005.
  */
 
+import { createHash } from 'node:crypto';
+import JSZip from 'jszip';
+import { extractText, getDocumentProxy } from 'unpdf';
+import { AppError } from '../../lib/api/errors.ts';
 import type { DocumentFormat } from '../../types/domain.ts';
 
 export interface ExtractedChunkDraft {
@@ -114,6 +118,116 @@ export function extractReadableTextFromDocument(
   };
 }
 
+export function computeBufferSha256(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function decodeXmlEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
+}
+
+function extractTextFromDocxXml(documentXml: string): string {
+  const paragraphs = documentXml.split(/<\/w:p>/i);
+  const lines: string[] = [];
+
+  for (const para of paragraphs) {
+    const runs = Array.from(para.matchAll(/<w:t[^>]*>([\s\S]*?)<\/w:t>/gi))
+      .map((m) => decodeXmlEntities(m[1] ?? ''))
+      .join('')
+      .trim();
+    if (!runs) continue;
+    const isHeading = /<w:pStyle[^>]*w:val="Heading\d*"/i.test(para);
+    lines.push(isHeading ? `# ${runs}` : runs);
+  }
+
+  return lines.join('\n\n').trim();
+}
+
+/**
+ * Extracts readable academic text from real binary PDF, DOCX (ZIP XML), and UTF-8 TXT buffers.
+ * Explicitly fails with descriptive validation errors on corrupted, encrypted, or empty files.
+ */
+export async function extractReadableTextFromBuffer(
+  format: DocumentFormat,
+  bytes: Uint8Array,
+): Promise<{ text: string; pageCount: number }> {
+  if (!bytes || bytes.byteLength === 0) {
+    throw AppError.validation('Uploaded file is empty.');
+  }
+
+  if (format === 'txt') {
+    const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    const parsed = extractReadableTextFromDocument('txt', text);
+    if (!parsed.text || parsed.text.length < 3) {
+      throw AppError.validation('Uploaded text file contains no readable text.');
+    }
+    return parsed;
+  }
+
+  if (format === 'docx') {
+    try {
+      const zip = await JSZip.loadAsync(bytes);
+      const docXmlFile = zip.file('word/document.xml');
+      if (!docXmlFile) {
+        throw new Error('Missing word/document.xml entry in DOCX archive');
+      }
+      const xmlString = await docXmlFile.async('string');
+      const extracted = extractTextFromDocxXml(xmlString);
+      if (!extracted || extracted.length < 3) {
+        throw AppError.validation('DOCX file contains no readable paragraphs.');
+      }
+      return extractReadableTextFromDocument('docx', extracted);
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      throw AppError.validation(
+        'Could not parse DOCX document. Please verify the file is a valid uncompressed/ZIP .docx file.',
+      );
+    }
+  }
+
+  // Binary PDF extraction via serverless-compatible unpdf
+  try {
+    const pdf = await getDocumentProxy(Uint8Array.from(bytes));
+    const { text: pagesText, totalPages } = await extractText(pdf, { mergePages: false });
+    const pageArray = Array.isArray(pagesText)
+      ? pagesText
+      : [typeof pagesText === 'string' ? pagesText : ''];
+
+    const combined = pageArray
+      .map((pageStr, idx) => {
+        const cleanedPage = String(pageStr ?? '').replace(/\s+/g, ' ').trim();
+        return cleanedPage ? `[Page ${idx + 1}]\n${cleanedPage}` : '';
+      })
+      .filter(Boolean)
+      .join('\n\n');
+
+    if (!combined || combined.length < 3) {
+      throw AppError.validation(
+        'PDF appears to contain scanned images only or zero extractable text. Please upload a text-selectable PDF or DOCX/TXT notes.',
+      );
+    }
+
+    return {
+      text: combined,
+      pageCount: Math.max(1, totalPages || pageArray.length),
+    };
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    const rawMsg = err instanceof Error ? err.message : '';
+    if (/password|encrypt/i.test(rawMsg)) {
+      throw AppError.validation('Encrypted or password-protected PDFs are not supported.');
+    }
+    throw AppError.validation(
+      'Unable to extract text from PDF file. Please ensure the PDF is not corrupted.',
+    );
+  }
+}
+
 /**
  * Splits extracted document text into searchable, page-annotated chunks (FR-DOC-006, FR-DOC-009).
  */
@@ -219,9 +333,57 @@ export function splitDocumentIntoChunks(
  * and Atlas Vector Search index configuration are present.
  */
 export function getActiveRetrievalMode(): 'keyword' | 'vector_hybrid' {
-  const hasEmbeddingModel = Boolean(process.env.OPENROUTER_EMBEDDING_MODEL?.trim());
+  const embeddingModel =
+    process.env.AI_EMBEDDING_MODEL?.trim() || process.env.OPENROUTER_EMBEDDING_MODEL?.trim();
   const hasVectorIndex = Boolean(process.env.ATLAS_VECTOR_INDEX_NAME?.trim());
-  return hasEmbeddingModel && hasVectorIndex ? 'vector_hybrid' : 'keyword';
+  return embeddingModel && hasVectorIndex ? 'vector_hybrid' : 'keyword';
+}
+
+export async function generateEmbeddingsForTexts(
+  texts: string[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ model: string; vectors: number[][] } | null> {
+  const model =
+    process.env.AI_EMBEDDING_MODEL?.trim() || process.env.OPENROUTER_EMBEDDING_MODEL?.trim();
+  const apiKey =
+    process.env.AI_EMBEDDING_API_KEY?.trim() || process.env.OPENROUTER_API_KEY?.trim();
+
+  if (!model || !apiKey || texts.length === 0) {
+    return null;
+  }
+
+  const provider = (process.env.AI_EMBEDDING_PROVIDER?.trim() || 'openrouter').toLowerCase();
+  const baseUrl =
+    provider === 'openai'
+      ? 'https://api.openai.com/v1/embeddings'
+      : `${(process.env.OPENROUTER_BASE_URL?.trim() || 'https://openrouter.ai/api/v1').replace(/\/$/, '')}/embeddings`;
+
+  try {
+    const res = await fetchImpl(baseUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        input: texts.map((t) => t.slice(0, 8000)),
+      }),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      data?: Array<{ index?: number; embedding?: number[] }>;
+    };
+    const rows = Array.isArray(json.data) ? json.data : [];
+    const sorted = [...rows].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+    const vectors = sorted
+      .map((item) => item.embedding)
+      .filter((v): v is number[] => Array.isArray(v) && v.length > 0);
+    if (vectors.length !== texts.length) return null;
+    return { model, vectors };
+  } catch {
+    return null;
+  }
 }
 
 function cosineSimilarity(a: number[], b: number[]): number {

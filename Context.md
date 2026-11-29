@@ -1,7 +1,7 @@
 # LearnMate AI — Remediation Context
 
 ## Current Status
-CURRENT_PHASE: 07
+CURRENT_PHASE: 08
 STATUS: COMPLETE
 
 > **Baseline Note:** Original SRS States 00–12 are COMPLETE at commit `d83eee5`. Original **State 13 (Deployment and Production Readiness)** will execute immediately after Remediation Phases `01`–`09` complete.
@@ -17,8 +17,8 @@ STATUS: COMPLETE
 [docs/REMEDIATION_PLAN.md](docs/REMEDIATION_PLAN.md)
 
 ## Current Issues
-1. **Workflow Polish Gaps**: Study Materials (`/materials`), Flashcards (`/flashcards`), and Study Planner (`/planner`) have been redesigned in **Phases 05–07**. Remaining cross-module E2E verification & final polish are scheduled for **Phase 09**.
-2. **Vercel-Incompatible RAG Pipeline**: Client `file.text()` + JSON upload, missing `@vercel/blob` storage adapter, regex extraction, inline sync processing, and embedding env mismatch (scheduled for **Phase 08**).
+1. **Workflow Polish Gaps**: Study Materials (`/materials`), Flashcards (`/flashcards`), Study Planner (`/planner`), Documents RAG (`/documents`), and Quiz Center (`/quizzes`) scoring/results have been reworked in **Phases 05–08**. Remaining cross-module Playwright E2E, security audit, and final polish are scheduled for **Phase 09**.
+2. **Vercel-Incompatible RAG Pipeline**: Reworked in **Phase 08** (`@vercel/blob/client`, binary `unpdf`/`jszip` extractors, SHA-256 dedup, durable `aiJobs` ingestion, and optional embeddings + Atlas `$vectorSearch` w/ keyword fallback). Live Atlas `$vectorSearch` / Vercel preview verification & Playwright E2E remain in **Phase 09**.
 
 ## Completed Phases
 - **Original SRS States 00–12 (COMPLETE — `d83eee5`)**: Next.js 15 App Router baseline, Auth/RBAC, Global Curriculum CMS, OpenRouter gateway, Tutor/Materials, Quizzes, SM-2 Flashcards, Documents/RAG baseline, Deterministic Planner, Analytics/Notifications, Error hardening.
@@ -47,14 +47,18 @@ STATUS: COMPLETE
   - Extended `flashcardDecks` (`collectionName`, `isArchived`, collection index) across `src/lib/database/schema-registry.ts`, `src/modules/flashcards/flashcard-repository.ts`, and `src/lib/validators/flashcards.ts`.
   - Upgraded `src/modules/flashcards/flashcard-service.ts` (`lastReviewedAt` enrichment, `updateDeckForStudent`, `duplicateDeckForStudent`, `collectionName` & `isArchived` persistence) and `src/app/api/v1/flashcards/[id]/route.ts` (`action=duplicate` `POST`, `type=deck` `PATCH`).
   - Added `prefers-reduced-motion`-aware 3D flip styles in `src/app/globals.css`, built modular UI (`src/components/flashcards/{types,flip-review-stage,deck-dialogs,flashcards-workspace}.tsx` + `<Suspense>` page shell in `src/app/(student)/flashcards/page.tsx`) with Overview/Start Reviewing dashboard, collections grid, keyboard (`Space`, `1`–`4`, `H`) + swipe 3D flip stage, real measured card view duration (`Date.now() - cardShownAt`), SM-2 next-interval previews, and `tests/phase-06-flashcards.test.ts` (3 passing tests).
-- **Phase 07 — Study Planner Redesign (COMPLETE)**:
+- **Phase 07 — Study Planner Redesign (COMPLETE, commit `ab31ca2`)**:
   - Extended `studyPlans` (`goalType`, `revisionPreference`, `dailySessionCount`, `commitments`, `chapterIds`) across `src/lib/database/schema-registry.ts`, `src/modules/planner/planner-repository.ts`, and `src/lib/validators/planner.ts` (including `enforceCapacityFeasibility`).
   - Upgraded `src/modules/planner/scheduler-engine.ts` (`computePerDayNetCapacities`, commitment-subtracted per-day allocation & rescheduling, `chapterIds` scope filtering, and `revisionPreference` cadence) & `src/modules/planner/planner-service.ts` (preserving completed tasks on recalculate/reschedule, custom exam/subject support, strict `FR-PLAN-011` honest weighting guard, and `AIHarnessManager` `planner` recommendations).
   - Built modular Study Planner UI (`src/components/planner/{types,planner-wizard,task-dialog,planner-workspace}.tsx` + `<Suspense>` page shell in `src/app/(student)/planner/page.tsx`) with 5-Step Guided Creation Wizard, missed-tasks Smart Reschedule alert, Today/Calendar/Roadmap/Timeline tabs, and task CRUD dialog; added `tests/phase-07-planner.test.ts` (3 passing tests).
+- **Phase 08 — Vercel-Compatible Binary RAG Pipeline & Quiz Scoring/Results Fix (COMPLETE)**:
+  - Installed `@vercel/blob`, `unpdf`, `jszip`, added `serverExternalPackages: ['unpdf']` in `next.config.mjs`, and documented `AI_EMBEDDING_PROVIDER`, `AI_EMBEDDING_MODEL`, `AI_EMBEDDING_API_KEY`, and `ATLAS_VECTOR_INDEX_NAME` in `.env.example`.
+  - Built `VercelBlobStorageAdapter` + `LocalMemoryStorageAdapter` (`src/lib/storage/adapter.ts`), `/api/v1/documents/upload-token`, multipart fallback in `/api/v1/documents`, SHA-256 `contentSha256` deduplication, real binary PDF (`unpdf`) & DOCX (`jszip`) extraction, durable `aiJobs` `document_ingestion` stages (`uploaded -> extracting -> chunking -> indexing -> ready | failed`) with retry support, Atlas `$vectorSearch` + keyword fallback, multi-doc Q&A (`documentIds`), storage cleanup on deletion, modular `src/components/documents/documents-workspace.tsx`, and `tests/phase-08-rag-vercel.test.ts` (3 passing tests).
+  - Fixed Quiz Center (`/quizzes`) scoring, results & weak-topic analysis: `.select('+correctOptionIds +expectedShortAnswerRubric +explanation')` in `MongooseQuizRepository.listQuestionsByQuiz`, `normalizeCorrectOptionIds` + `evaluateShortAnswerFallback` in `quiz-service.ts`, and full results viewer/option text/summary metrics/review links in `src/app/(student)/quizzes/page.tsx`.
 
 ## Current Phase
-- **Objective**: Phase 07 implemented and verified cleanly (`tsc --noEmit` 0 errors, `lint` 0 violations across 221 files, `78/78` passing tests across 19 suites, clean `next build`).
-- **Files Created/Updated**: `src/lib/database/schema-registry.ts`, `src/lib/validators/planner.ts`, `src/modules/planner/{planner-repository,scheduler-engine,planner-service}.ts`, `src/components/planner/{types,planner-wizard,task-dialog,planner-workspace}.tsx`, `src/app/(student)/planner/page.tsx`, and `tests/phase-07-planner.test.ts`.
+- **Objective**: Phase 08 implemented and verified cleanly (`tsc --noEmit` 0 errors, `lint` 0 violations across 223 files, `81/81` passing tests across 20 suites, clean `next build`).
+- **Files Created/Updated**: `next.config.mjs`, `.env.example`, `package.json`, `package-lock.json`, `src/lib/storage/adapter.ts`, `src/lib/database/schema-registry.ts`, `src/lib/validators/documents.ts`, `src/modules/quizzes/{quiz-repository,quiz-service}.ts`, `src/app/(student)/quizzes/page.tsx`, `src/modules/documents/{document-repository,rag-engine,document-service}.ts`, `src/app/api/v1/documents/{route.ts,[documentId]/route.ts,upload-token/route.ts}`, `src/components/documents/documents-workspace.tsx`, `src/app/(student)/documents/page.tsx`, and `tests/phase-08-rag-vercel.test.ts`.
 
 ## Education Architecture
 - **Current Schemas**: 30 compiled collections (`27` SRS collections + `educationLabelConfigs` + `userHarnessSettings` + `aiJobs`) with owner-partitioned unique indexes on `educationSystems`, `educationLevels`, `examinations`, `subjects`, `userHarnessSettings`, and `aiJobs`.
@@ -67,7 +71,7 @@ STATUS: COMPLETE
 - **Search Provider Status**: `TavilyWebSearchAdapter` (`TAVILY_API_KEY`) & `BraveWebSearchAdapter` (`BRAVE_SEARCH_API_KEY`) + SSRF-safe `fetchSafeWebpage` wired and active (degrading cleanly with `WebSearchUnavailableError` when keys are unset).
 
 ## RAG
-- **Storage / Extraction / Embeddings / Worker**: Keyword RAG + document Q&A integrated into `AIHarnessManager`, Tutor document grounding, & `search_uploaded_documents` tool with strict `userId` isolation & `<untrusted_document_chunk>` wrapping; Vercel Blob + binary extractors + `aiJobs` ingestion wiring scheduled for **Phase 08**.
+- **Storage / Extraction / Embeddings / Worker**: `VercelBlobStorageAdapter` + `LocalMemoryStorageAdapter` (`@vercel/blob/client` direct token upload + multipart fallback), binary PDF (`unpdf`) & DOCX (`jszip`) extraction, SHA-256 `contentSha256` deduplication, durable `aiJobs` ingestion (`uploaded -> extracting -> chunking -> indexing -> ready | failed`), optional embeddings (`AI_EMBEDDING_PROVIDER`, `AI_EMBEDDING_MODEL`, `AI_EMBEDDING_API_KEY`, `ATLAS_VECTOR_INDEX_NAME`) + Atlas `$vectorSearch` with honest `'keyword'` fallback, multi-doc Q&A (`documentIds`), and strict `userId` isolation + `<untrusted_document_chunk>` wrapping.
 
 ## UI/UX
 - **Installed shadcn/ui Primitives (23)**: `alert`, `alert-dialog`, `badge`, `button`, `card`, `checkbox`, `collapsible`, `dialog`, `dropdown-menu`, `hover-card`, `input`, `label`, `progress`, `scroll-area`, `select`, `separator`, `sheet`, `skeleton`, `sonner`, `switch`, `tabs`, `textarea`, `tooltip`.
@@ -75,16 +79,17 @@ STATUS: COMPLETE
 - **Phase 05 Additions**: Guided 4-step `MaterialWizard` (`src/components/materials/material-wizard.tsx`), rich `MaterialReader` with section-level AI refresh modal & `ConfirmDialog` delete (`src/components/materials/material-reader.tsx`), and multi-tab `MaterialsWorkspace` (`src/components/materials/materials-workspace.tsx`) integrating `useEducationLabels` and `sonner` toasts.
 - **Phase 06 + Navigation Polish Additions**: `useAuthSession()` provider hiding `Sign In` when signed in, bottom sidebar clickable Profile + `Sign Out` menu replacing Admin Console (`AppShell` & landing header), 3D card flip animations (`globals.css` w/ `prefers-reduced-motion`), `FlipReviewStage` (`Space`, `1`–`4`, `H`, real durationMs), `DeckFormDialog`/`AIDeckGenerateDialog`/`DeckCardsDialog`, and `FlashcardsWorkspace`.
 - **Phase 07 Additions**: 5-step `PlannerWizard` (Goal/Custom Exam/Personal Goal -> Subjects/Proficiency/Chapter Scope -> Availability/Commitments -> Revision Cadence -> Live Feasibility Preview), `StudyTaskDialog` + `ConfirmDialog`, and tabbed `PlannerWorkspace` (`Today & Tasks`, `Weekly Calendar`, `Subject Roadmap`, `Timeline`).
+- **Phase 08 Additions**: Modular `DocumentsWorkspace` (`src/components/documents/documents-workspace.tsx` inside `<Suspense>`) supporting Vercel Blob direct upload + multipart binary FormData upload, ingestion retry, multi-document grounded Q&A with retrieval-mode badges & citations, plus `/quizzes` attempt Results viewer, summary tiles, readable option text, and clickable Tutor/Materials weak-topic review links.
 
 ## Testing
-- **Commands Executed (Phase 07 Verification)**: `npm run typecheck && npm run lint && npm test` and `NEXT_DIST_DIR=.next-build npm run build`
-- **Passed**: TypeScript `0` errors; Lint `0` violations across `221` source files; Vitest `78/78` passing across `19` suites (`state-01`..`12` + `phase-01`..`phase-07`); `next build` production bundle compiled cleanly.
+- **Commands Executed (Phase 08 Verification)**: `npm run typecheck && npm run lint && npm test` and `NEXT_DIST_DIR=.next-build npm run build`
+- **Passed**: TypeScript `0` errors; Lint `0` violations across `223` source files; Vitest `81/81` passing across `20` suites (`state-01`..`12` + `phase-01`..`phase-08`); `next build` production bundle compiled cleanly.
 - **Failed**: None.
-- **Outstanding Tests**: `phase-08`..`phase-09` test suites and Playwright E2E + Vercel Preview RAG verification.
+- **Outstanding Tests**: `phase-09` integration/security suite and expanded Playwright E2E responsive verification (`mobile` + `desktop`).
 
 ## Blockers
 - `TAVILY_API_KEY` or `BRAVE_SEARCH_API_KEY` optional for live web search calls (unconfigured environments handled gracefully with `WebSearchUnavailableError`).
-- `BLOB_READ_WRITE_TOKEN` & Vercel preview needed ahead of **Phase 08**.
+- `BLOB_READ_WRITE_TOKEN` & `ATLAS_VECTOR_INDEX_NAME` optional locally (multipart local storage + keyword fallback active without them; required for live Vercel Blob & Atlas `$vectorSearch` smoke verification).
 
 ## User Feedback
 - Keep `.gitignore` accurate, commit and push changes to GitHub (`origin main`) after every completed phase.
@@ -93,9 +98,9 @@ STATUS: COMPLETE
 - Removed separate Admin Console UI entry points (users manage their own education systems/content directly), hid top `Sign In` once signed in, and moved the clickable User Profile & `Sign Out` menu to the bottom sidebar footer.
 
 ## Next Action
-- **Exact Next Phase**: **Phase 08 — Complete RAG System Rework for Vercel Production Compatibility**.
+- **Exact Next Phase**: **Phase 09 — Complete Integration, QA, Security Review, Playwright E2E & Responsive Verification** (final remediation phase before completing State 13 production readiness).
 - **First Tasks**:
-  1. Install `@vercel/blob` + serverless-safe binary PDF/DOCX extractors; align embedding env vars (`AI_EMBEDDING_PROVIDER`, `AI_EMBEDDING_MODEL`, `AI_EMBEDDING_API_KEY`, `ATLAS_VECTOR_INDEX_NAME`).
-  2. Implement `VercelBlobStorageAdapter` + authenticated `/api/v1/documents/upload-token` (`@vercel/blob/client`) + local fallback multipart upload route so PDF/DOCX uploads never read binary files via client `file.text()`.
-  3. Implement `extractReadableTextFromBuffer(format, buffer)`, SHA-256 `contentSha256` deduplication, durable `aiJobs` ingestion (`extracting -> chunking -> embedding -> indexing -> ready | failed | retry_scheduled`), real Atlas `$vectorSearch` w/ honest `'keyword'` fallback, multi-doc Q&A citations, and `tests/phase-08-rag-vercel.test.ts`.
-- **Key Files to Inspect First**: `Context.md`, `docs/REMEDIATION_PLAN.md`, `src/lib/storage/adapter.ts`, `src/modules/documents/rag-engine.ts`, `src/modules/documents/document-service.ts`, `src/modules/documents/document-repository.ts`, `src/app/api/v1/documents/route.ts`, `src/app/(student)/documents/page.tsx`.
+  1. Add `tests/phase-09-integration-security.test.ts` covering cross-module RBAC/ownership isolation, notification persistence, custom education labels, AI harness bounds, RAG injection/dedup safety, and UI error boundaries.
+  2. Expand `tests/e2e/critical-journeys.spec.ts` to verify core interactive journeys across mobile (`375x812`) and desktop (`1280x800`) viewports, and execute Playwright E2E.
+  3. Reconcile architecture/schema/API/AI/testing documentation (`docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API_SPECIFICATION.md`, `docs/AI_INTEGRATION.md`, `docs/TESTING_STRATEGY.md`) and run the complete verification gate (`typecheck`, `lint`, `test`, `build`, `playwright`).
+- **Key Files to Inspect First**: `Context.md`, `docs/REMEDIATION_PLAN.md`, `tests/e2e/critical-journeys.spec.ts`, `playwright.config.ts`.

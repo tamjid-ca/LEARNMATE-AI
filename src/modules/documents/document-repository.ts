@@ -26,6 +26,9 @@ export interface UploadedMaterialRecord {
   byteSize: number;
   storageProvider: 'vercel_blob' | 'local_disk';
   storageKey: string;
+  blobUrl?: string;
+  contentSha256?: string;
+  ingestionJobId?: string;
   processingStatus: DocumentProcessingStatus;
   extractionStatus: 'pending' | 'completed' | 'failed';
   chunkingStatus: 'pending' | 'completed' | 'failed';
@@ -58,6 +61,7 @@ export interface DocumentRepository {
   // Uploaded Materials
   listMaterialsByUser(userId: string): Promise<UploadedMaterialRecord[]>;
   findMaterialById(id: string): Promise<UploadedMaterialRecord | null>;
+  findMaterialBySha256?(userId: string, sha256: string): Promise<UploadedMaterialRecord | null>;
   createMaterial(
     data: Omit<UploadedMaterialRecord, 'id' | 'createdAt' | 'updatedAt'>,
   ): Promise<UploadedMaterialRecord>;
@@ -73,6 +77,13 @@ export interface DocumentRepository {
     items: Array<Omit<DocumentChunkRecord, 'id' | 'createdAt' | 'updatedAt'>>,
   ): Promise<DocumentChunkRecord[]>;
   listChunksByMaterial(materialId: string, userId: string): Promise<DocumentChunkRecord[]>;
+  listChunksByMaterials?(materialIds: string[], userId: string): Promise<DocumentChunkRecord[]>;
+  searchChunksByVector?(
+    userId: string,
+    queryEmbedding: number[],
+    materialIds?: string[],
+    topK?: number,
+  ): Promise<Array<{ chunk: DocumentChunkRecord; score: number }> | null>;
   deleteChunksByMaterial(materialId: string, userId: string): Promise<number>;
 }
 
@@ -99,6 +110,9 @@ function mapDocToUploadedMaterial(doc: Record<string, unknown>): UploadedMateria
     storageProvider:
       doc.storageProvider === 'vercel_blob' ? 'vercel_blob' : 'local_disk',
     storageKey: String(doc.storageKey ?? ''),
+    blobUrl: doc.blobUrl ? String(doc.blobUrl) : undefined,
+    contentSha256: doc.contentSha256 ? String(doc.contentSha256) : undefined,
+    ingestionJobId: doc.ingestionJobId ? String(doc.ingestionJobId) : undefined,
     processingStatus: (doc.processingStatus as DocumentProcessingStatus) ?? 'uploaded',
     extractionStatus:
       doc.extractionStatus === 'completed' || doc.extractionStatus === 'failed'
@@ -160,6 +174,23 @@ export class MongooseDocumentRepository implements DocumentRepository {
     return doc ? mapDocToUploadedMaterial(doc) : null;
   }
 
+  async findMaterialBySha256(
+    userId: string,
+    sha256: string,
+  ): Promise<UploadedMaterialRecord | null> {
+    if (!mongoose.Types.ObjectId.isValid(userId) || !sha256) return null;
+    await connectToDatabase();
+    const Model = getMongooseModel('uploadedMaterials');
+    const doc = await Model.findOne({
+      userId: new mongoose.Types.ObjectId(userId),
+      contentSha256: sha256,
+      processingStatus: { $ne: 'deleted' },
+    })
+      .sort({ createdAt: -1 })
+      .lean();
+    return doc ? mapDocToUploadedMaterial(doc) : null;
+  }
+
   async createMaterial(
     data: Omit<UploadedMaterialRecord, 'id' | 'createdAt' | 'updatedAt'>,
   ): Promise<UploadedMaterialRecord> {
@@ -177,6 +208,9 @@ export class MongooseDocumentRepository implements DocumentRepository {
       byteSize: data.byteSize,
       storageProvider: data.storageProvider,
       storageKey: data.storageKey,
+      blobUrl: data.blobUrl,
+      contentSha256: data.contentSha256,
+      ingestionJobId: toValidObjectIdOrUndefined(data.ingestionJobId),
       processingStatus: data.processingStatus,
       extractionStatus: data.extractionStatus,
       chunkingStatus: data.chunkingStatus,
@@ -248,6 +282,88 @@ export class MongooseDocumentRepository implements DocumentRepository {
     return docs.map(mapDocToChunk);
   }
 
+  async listChunksByMaterials(
+    materialIds: string[],
+    userId: string,
+  ): Promise<DocumentChunkRecord[]> {
+    if (!mongoose.Types.ObjectId.isValid(userId) || materialIds.length === 0) {
+      return [];
+    }
+    const objIds = materialIds
+      .filter((id) => mongoose.Types.ObjectId.isValid(id))
+      .map((id) => new mongoose.Types.ObjectId(id));
+    if (objIds.length === 0) return [];
+    await connectToDatabase();
+    const Model = getMongooseModel('documentChunks');
+    const docs = await Model.find({
+      materialId: { $in: objIds },
+      userId: new mongoose.Types.ObjectId(userId),
+    })
+      .sort({ chunkIndex: 1 })
+      .lean();
+    return docs.map(mapDocToChunk);
+  }
+
+  async searchChunksByVector(
+    userId: string,
+    queryEmbedding: number[],
+    materialIds?: string[],
+    topK = 4,
+  ): Promise<Array<{ chunk: DocumentChunkRecord; score: number }> | null> {
+    const vectorIndexName = process.env.ATLAS_VECTOR_INDEX_NAME?.trim();
+    if (!vectorIndexName || !mongoose.Types.ObjectId.isValid(userId) || queryEmbedding.length === 0) {
+      return null;
+    }
+    try {
+      await connectToDatabase();
+      const Model = getMongooseModel('documentChunks');
+      const filter: Record<string, unknown> = {
+        userId: new mongoose.Types.ObjectId(userId),
+      };
+      if (materialIds && materialIds.length > 0) {
+        const validIds = materialIds
+          .filter((id) => mongoose.Types.ObjectId.isValid(id))
+          .map((id) => new mongoose.Types.ObjectId(id));
+        if (validIds.length > 0) {
+          filter.materialId = { $in: validIds };
+        }
+      }
+      const aggregateFn = (
+        Model as unknown as {
+          aggregate?: (
+            pipeline: Array<Record<string, unknown>>,
+          ) => Promise<Array<Record<string, unknown>>>;
+        }
+      ).aggregate;
+      if (typeof aggregateFn !== 'function') {
+        return null;
+      }
+      const docs = await aggregateFn.call(Model, [
+        {
+          $vectorSearch: {
+            index: vectorIndexName,
+            path: 'embedding',
+            queryVector: queryEmbedding,
+            numCandidates: Math.max(20, topK * 10),
+            limit: topK,
+            filter,
+          },
+        },
+        {
+          $addFields: {
+            vectorScore: { $meta: 'vectorSearchScore' },
+          },
+        },
+      ]);
+      return docs.map((doc) => ({
+        chunk: mapDocToChunk(doc),
+        score: typeof doc.vectorScore === 'number' ? doc.vectorScore : 0,
+      }));
+    } catch {
+      return null;
+    }
+  }
+
   async deleteChunksByMaterial(materialId: string, userId: string): Promise<number> {
     if (
       !mongoose.Types.ObjectId.isValid(materialId) ||
@@ -278,6 +394,22 @@ export class InMemoryDocumentRepository implements DocumentRepository {
 
   async findMaterialById(id: string): Promise<UploadedMaterialRecord | null> {
     const found = this.materials.get(id);
+    return found ? { ...found } : null;
+  }
+
+  async findMaterialBySha256(
+    userId: string,
+    sha256: string,
+  ): Promise<UploadedMaterialRecord | null> {
+    if (!sha256) return null;
+    const found = Array.from(this.materials.values())
+      .filter(
+        (m) =>
+          m.userId === userId &&
+          m.contentSha256 === sha256 &&
+          m.processingStatus !== 'deleted',
+      )
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
     return found ? { ...found } : null;
   }
 
@@ -336,6 +468,21 @@ export class InMemoryDocumentRepository implements DocumentRepository {
   ): Promise<DocumentChunkRecord[]> {
     return Array.from(this.chunks.values())
       .filter((c) => c.materialId === materialId && c.userId === userId)
+      .sort((a, b) => a.chunkIndex - b.chunkIndex)
+      .map((c) => ({
+        ...c,
+        keywords: [...c.keywords],
+        embedding: c.embedding ? [...c.embedding] : undefined,
+      }));
+  }
+
+  async listChunksByMaterials(
+    materialIds: string[],
+    userId: string,
+  ): Promise<DocumentChunkRecord[]> {
+    const set = new Set(materialIds);
+    return Array.from(this.chunks.values())
+      .filter((c) => set.has(c.materialId) && c.userId === userId)
       .sort((a, b) => a.chunkIndex - b.chunkIndex)
       .map((c) => ({
         ...c,

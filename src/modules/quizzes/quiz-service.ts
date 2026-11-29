@@ -75,12 +75,58 @@ export function sanitizeQuestionForDelivery(
   return base;
 }
 
-function areOptionSetsEqual(selected: string[], correct: string[]): boolean {
-  if (selected.length !== correct.length || correct.length === 0) {
+export function normalizeCorrectOptionIds(
+  options: Array<{ id: string; text: string }>,
+  rawCorrectIds: string[],
+): string[] {
+  if (options.length === 0) {
+    return rawCorrectIds.map((c) => c.trim()).filter(Boolean);
+  }
+  const byIdLower = new Map(options.map((o) => [o.id.trim().toLowerCase(), o.id]));
+  const byTextLower = new Map(options.map((o) => [o.text.trim().toLowerCase(), o.id]));
+  const resolved: string[] = [];
+
+  for (const raw of rawCorrectIds) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const lower = trimmed.toLowerCase();
+    const matchedById = byIdLower.get(lower);
+    if (matchedById) {
+      resolved.push(matchedById);
+      continue;
+    }
+    const matchedByText = byTextLower.get(lower);
+    if (matchedByText) {
+      resolved.push(matchedByText);
+      continue;
+    }
+    // Also handle letter prefix such as "A)" or "Option B"
+    const prefixMatch = trimmed.match(/^(?:option\s*)?([A-Za-z0-9]{1,8})(?:[).:\s].*)?$/i);
+    if (prefixMatch?.[1]) {
+      const fromPrefix = byIdLower.get(prefixMatch[1].toLowerCase());
+      if (fromPrefix) {
+        resolved.push(fromPrefix);
+        continue;
+      }
+    }
+    resolved.push(trimmed);
+  }
+
+  return Array.from(new Set(resolved));
+}
+
+function areOptionSetsEqual(
+  selected: string[],
+  correct: string[],
+  options: Array<{ id: string; text: string }> = [],
+): boolean {
+  const canonicalCorrect = normalizeCorrectOptionIds(options, correct);
+  const canonicalSelected = normalizeCorrectOptionIds(options, selected);
+  if (canonicalSelected.length !== canonicalCorrect.length || canonicalCorrect.length === 0) {
     return false;
   }
-  const normalizedSelected = new Set(selected.map((s) => s.trim()));
-  const normalizedCorrect = new Set(correct.map((c) => c.trim()));
+  const normalizedSelected = new Set(canonicalSelected.map((s) => s.trim().toLowerCase()));
+  const normalizedCorrect = new Set(canonicalCorrect.map((c) => c.trim().toLowerCase()));
   if (normalizedSelected.size !== normalizedCorrect.size) {
     return false;
   }
@@ -90,6 +136,51 @@ function areOptionSetsEqual(selected: string[], correct: string[]): boolean {
     }
   }
   return true;
+}
+
+export function evaluateShortAnswerFallback(
+  shortAnswerText: string,
+  rubricOrExplanation: string,
+): {
+  isCorrect: boolean;
+  scoreRatio: number;
+  feedback: string;
+  missingConcepts: string[];
+} {
+  const normalizedAnswer = shortAnswerText.toLowerCase();
+  const keyTerms = Array.from(
+    new Set(
+      rubricOrExplanation
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 4),
+    ),
+  ).slice(0, 10);
+
+  if (keyTerms.length === 0) {
+    const pass = shortAnswerText.trim().length >= 8;
+    return {
+      isCorrect: pass,
+      scoreRatio: pass ? 0.75 : 0.25,
+      feedback: pass
+        ? '[Rubric Fallback Evaluation] Answer recorded and credited; AI grader was temporarily unavailable.'
+        : '[Rubric Fallback Evaluation] Response is too brief; review key concepts in explanation.',
+      missingConcepts: [],
+    };
+  }
+
+  const matched = keyTerms.filter((t) => normalizedAnswer.includes(t));
+  const missing = keyTerms.filter((t) => !normalizedAnswer.includes(t)).slice(0, 4);
+  const ratio = Number(Math.min(1, Math.max(0.15, matched.length / Math.max(1, Math.min(keyTerms.length, 5)))).toFixed(2));
+  const isCorrect = ratio >= 0.6;
+
+  return {
+    isCorrect,
+    scoreRatio: ratio,
+    feedback: `[Rubric Fallback Evaluation] Matched ${matched.length} core rubric concept(s).`,
+    missingConcepts: isCorrect ? [] : missing,
+  };
 }
 
 export async function generateQuizForStudent(
@@ -251,7 +342,7 @@ export async function generateQuizForStudent(
       difficulty: q.difficulty,
       promptText: q.promptText,
       options: q.options ?? [],
-      correctOptionIds: q.correctOptionIds ?? [],
+      correctOptionIds: normalizeCorrectOptionIds(q.options ?? [], q.correctOptionIds ?? []),
       expectedShortAnswerRubric: q.expectedShortAnswerRubric,
       explanation: q.explanation,
       points: q.points ?? 1,
@@ -465,34 +556,46 @@ export async function submitQuizAttemptForStudent(
 
     if (question.questionType === 'short_answer') {
       if (shortAnswerText && shortAnswerText.length > 0) {
-        const evalResult = await executeHarnessStructured(
-          {
-            userId: verified.userId,
-            actorRole: verified.role,
-            taskType: 'quiz_evaluation',
-            schema: structuredShortAnswerEvaluationSchema,
-            variables: {
-              topicTitle: question.promptText,
-              curriculumContext:
-                question.expectedShortAnswerRubric || question.explanation,
-              userPrompt: shortAnswerText,
+        try {
+          const evalResult = await executeHarnessStructured(
+            {
+              userId: verified.userId,
+              actorRole: verified.role,
+              taskType: 'quiz_evaluation',
+              schema: structuredShortAnswerEvaluationSchema,
+              variables: {
+                topicTitle: question.promptText,
+                curriculumContext:
+                  question.expectedShortAnswerRubric || question.explanation,
+                userPrompt: shortAnswerText,
+              },
+              bypassCache: true,
             },
-            bypassCache: true,
-          },
-          { aiRepo, transport },
-        );
+            { aiRepo, transport },
+          );
 
-        const ratio = Math.min(1, Math.max(0, evalResult.data.scoreRatio));
-        pointsAwarded = Number((question.points * ratio).toFixed(2));
-        isCorrect = evalResult.data.isCorrect || ratio >= 0.7;
-        isAiEvaluated = true;
-        aiEvaluationFeedback = `[AI-Assisted Rubric Evaluation] ${evalResult.data.feedback}`;
-        missingConcepts = evalResult.data.missingConcepts;
+          const ratio = Math.min(1, Math.max(0, evalResult.data.scoreRatio));
+          pointsAwarded = Number((question.points * ratio).toFixed(2));
+          isCorrect = evalResult.data.isCorrect || ratio >= 0.7;
+          isAiEvaluated = true;
+          aiEvaluationFeedback = `[AI-Assisted Rubric Evaluation] ${evalResult.data.feedback}`;
+          missingConcepts = evalResult.data.missingConcepts;
+        } catch {
+          const fallbackEval = evaluateShortAnswerFallback(
+            shortAnswerText,
+            question.expectedShortAnswerRubric || question.explanation,
+          );
+          pointsAwarded = Number((question.points * fallbackEval.scoreRatio).toFixed(2));
+          isCorrect = fallbackEval.isCorrect;
+          isAiEvaluated = false;
+          aiEvaluationFeedback = fallbackEval.feedback;
+          missingConcepts = fallbackEval.missingConcepts;
+        }
       }
     } else {
       // Deterministic objective question auto-scoring (FR-QUIZ-009)
       if (selectedOptionIds.length > 0) {
-        if (areOptionSetsEqual(selectedOptionIds, question.correctOptionIds)) {
+        if (areOptionSetsEqual(selectedOptionIds, question.correctOptionIds, question.options)) {
           isCorrect = true;
           pointsAwarded = question.points;
         } else {

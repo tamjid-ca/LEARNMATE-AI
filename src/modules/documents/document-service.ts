@@ -14,13 +14,19 @@ import {
   type AuthenticatedActor,
 } from '../../lib/auth/rbac.ts';
 import { canTransitionDocumentStatus } from '../../lib/jobs/processor.ts';
-import { validateUploadDescriptor } from '../../lib/storage/adapter.ts';
+import {
+  getActiveStorageAdapter,
+  isVercelBlobConfigured,
+  validateUploadDescriptor,
+  type StorageAdapter,
+} from '../../lib/storage/adapter.ts';
 import {
   structuredFlashcardOutputSchema,
   structuredMaterialOutputSchema,
   structuredQuizOutputSchema,
 } from '../../lib/validators/ai.ts';
 import {
+  blobCompleteUploadSchema,
   documentDerivativeSchema,
   documentQaSchema,
   uploadDocumentPayloadSchema,
@@ -30,6 +36,14 @@ import {
   type AIRepository,
 } from '../ai/ai-repository.ts';
 import { createAIHarnessManager } from '../ai/harness/harness-manager.ts';
+import {
+  getActiveAIJobRepository,
+  type AIJobRepository,
+} from '../ai/harness/job-repository.ts';
+import {
+  enqueueAIJobForUser,
+  registerAIJobHandler,
+} from '../ai/harness/job-worker.ts';
 import {
   getActiveFlashcardRepository,
   type FlashcardDeckRecord,
@@ -59,13 +73,163 @@ import {
   type UploadedMaterialRecord,
 } from './document-repository.ts';
 import {
+  computeBufferSha256,
+  extractReadableTextFromBuffer,
   extractReadableTextFromDocument,
   formatSandboxedDocumentContext,
+  generateEmbeddingsForTexts,
   getActiveRetrievalMode,
   rankAndRetrieveChunks,
   splitDocumentIntoChunks,
   type RankedChunkCitation,
 } from './rag-engine.ts';
+
+function assertDocumentTransition(
+  from: UploadedMaterialRecord['processingStatus'],
+  to: UploadedMaterialRecord['processingStatus'],
+) {
+  if (!canTransitionDocumentStatus(from, to)) {
+    throw AppError.conflict(`Invalid document ingestion transition (${from} -> ${to})`);
+  }
+}
+
+export interface DocumentIngestionDeps {
+  docRepo?: DocumentRepository;
+  curriculumRepo?: CurriculumRepository;
+  storageAdapter?: StorageAdapter;
+  jobRepo?: AIJobRepository;
+  bytesOverride?: Uint8Array;
+}
+
+/**
+ * Executes end-to-end idempotent binary document ingestion (`extracting -> chunking -> indexing -> ready | failed`),
+ * cleaning up partial chunks on retry and generating semantic embeddings when configured.
+ */
+export async function runDocumentIngestionPipeline(
+  materialId: string,
+  userId: string,
+  deps: DocumentIngestionDeps = {},
+): Promise<{
+  document: UploadedMaterialRecord;
+  chunks: DocumentChunkRecord[];
+  retrievalMode: 'keyword' | 'vector_hybrid';
+}> {
+  const docRepo = deps.docRepo ?? getActiveDocumentRepository();
+  const storageAdapter = deps.storageAdapter ?? getActiveStorageAdapter();
+
+  let material = await docRepo.findMaterialById(materialId);
+  if (!material || material.processingStatus === 'deleted') {
+    throw AppError.notFound('Uploaded document');
+  }
+  if (material.userId !== userId) {
+    throw AppError.forbidden('You do not have permission to process this document');
+  }
+
+  const docId = material.id;
+  try {
+    assertDocumentTransition(material.processingStatus, 'extracting');
+    material =
+      (await docRepo.updateMaterial(docId, {
+        processingStatus: 'extracting',
+        extractionStatus: 'pending',
+        chunkingStatus: 'pending',
+        errorMessage: undefined,
+      })) ?? material;
+
+    const bytes =
+      deps.bytesOverride ??
+      (await storageAdapter.getObjectBytes(material.blobUrl || material.storageKey));
+
+    const contentSha256 = computeBufferSha256(bytes);
+    const extracted = await extractReadableTextFromBuffer(material.format, bytes);
+
+    assertDocumentTransition('extracting', 'chunking');
+    material =
+      (await docRepo.updateMaterial(docId, {
+        processingStatus: 'chunking',
+        extractionStatus: 'completed',
+        pageCount: extracted.pageCount,
+        contentSha256,
+      })) ?? material;
+
+    const chunkDrafts = splitDocumentIntoChunks(extracted.text);
+    if (chunkDrafts.length === 0) {
+      throw AppError.validation('No readable text chunks could be created from this document.');
+    }
+
+    assertDocumentTransition('chunking', 'indexing');
+    material =
+      (await docRepo.updateMaterial(docId, {
+        processingStatus: 'indexing',
+        chunkingStatus: 'completed',
+      })) ?? material;
+
+    const embeddingResult = await generateEmbeddingsForTexts(
+      chunkDrafts.map((c) => c.content),
+    );
+
+    await docRepo.deleteChunksByMaterial(docId, userId);
+    const createdChunks = await docRepo.createChunksBulk(
+      chunkDrafts.map((draft, idx) => ({
+        materialId: docId,
+        userId,
+        chunkIndex: draft.chunkIndex,
+        pageNumber: draft.pageNumber,
+        sectionHeading: draft.sectionHeading,
+        content: draft.content,
+        tokenEstimate: draft.tokenEstimate,
+        keywords: draft.keywords,
+        embedding: embeddingResult?.vectors[idx],
+        embeddingModel: embeddingResult?.model,
+      })),
+    );
+
+    assertDocumentTransition('indexing', 'ready');
+    material =
+      (await docRepo.updateMaterial(docId, {
+        processingStatus: 'ready',
+        chunkCount: createdChunks.length,
+        errorMessage: undefined,
+      })) ?? material;
+
+    return {
+      document: material,
+      chunks: createdChunks,
+      retrievalMode: getActiveRetrievalMode(),
+    };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : 'Document ingestion failed';
+    await docRepo.updateMaterial(material.id, {
+      processingStatus: 'failed',
+      extractionStatus: material.extractionStatus === 'completed' ? 'completed' : 'failed',
+      chunkingStatus: 'failed',
+      errorMessage: errMsg,
+      retryCount: material.retryCount + 1,
+    });
+    throw err;
+  }
+}
+
+let handlerRegistered = false;
+export function ensureDocumentIngestionJobHandler(): void {
+  if (handlerRegistered) return;
+  handlerRegistered = true;
+  registerAIJobHandler('document_ingestion', async (job, helpers) => {
+    const materialId = String(job.inputPayload.materialId ?? '');
+    if (!materialId) {
+      throw AppError.validation('Missing materialId for document ingestion job');
+    }
+    await helpers.reportProgress(35, 'Extracting and chunking document bytes');
+    const result = await runDocumentIngestionPipeline(materialId, job.userId);
+    await helpers.reportProgress(95, 'Indexed document chunks');
+    return {
+      materialId: result.document.id,
+      chunkCount: result.chunks.length,
+      pageCount: result.document.pageCount ?? 1,
+      retrievalMode: result.retrievalMode,
+    };
+  });
+}
 
 export async function listDocumentsForStudent(
   actor: AuthenticatedActor | null | undefined,
@@ -73,13 +237,290 @@ export async function listDocumentsForStudent(
 ): Promise<{
   documents: UploadedMaterialRecord[];
   retrievalMode: 'keyword' | 'vector_hybrid';
+  blobUploadEnabled: boolean;
 }> {
   const verified = requireAuth(actor);
   const documents = await docRepo.listMaterialsByUser(verified.userId);
   return {
     documents,
     retrievalMode: getActiveRetrievalMode(),
+    blobUploadEnabled: isVercelBlobConfigured(),
   };
+}
+
+/**
+ * Persists uploaded binary document bytes, detects duplicate SHA-256 fingerprints,
+ * enqueues a durable `aiJobs` `document_ingestion` task, and runs ingestion cleanly.
+ */
+export async function uploadBinaryDocumentForStudent(
+  actor: AuthenticatedActor | null | undefined,
+  metaInput: {
+    title: string;
+    originalFilename: string;
+    mimeType: string;
+    byteSize: number;
+    subjectId?: string;
+    chapterId?: string;
+    topicId?: string;
+  },
+  bytes: Uint8Array,
+  deps: DocumentIngestionDeps = {},
+): Promise<{
+  document: UploadedMaterialRecord;
+  chunks: DocumentChunkRecord[];
+  retrievalMode: 'keyword' | 'vector_hybrid';
+  jobId?: string;
+  isDuplicate: boolean;
+  duplicateOfDocumentId?: string;
+}> {
+  const verified = requireAuth(actor);
+  ensureDocumentIngestionJobHandler();
+
+  const docRepo = deps.docRepo ?? getActiveDocumentRepository();
+  const curriculumRepo = deps.curriculumRepo ?? getActiveCurriculumRepository();
+  const storageAdapter = deps.storageAdapter ?? getActiveStorageAdapter();
+  const jobRepo = deps.jobRepo ?? getActiveAIJobRepository();
+
+  if (metaInput.subjectId) {
+    const subj = await curriculumRepo.findSubjectById(metaInput.subjectId);
+    if (subj) assertCurriculumRecordReadable(subj, verified, 'Subject');
+  }
+  if (metaInput.chapterId) {
+    const chap = await curriculumRepo.findChapterById(metaInput.chapterId);
+    if (chap) assertCurriculumRecordReadable(chap, verified, 'Chapter');
+  }
+  if (metaInput.topicId) {
+    const top = await curriculumRepo.findTopicById(metaInput.topicId);
+    if (top) assertCurriculumRecordReadable(top, verified, 'Topic');
+  }
+
+  const format = validateUploadDescriptor({
+    originalFilename: metaInput.originalFilename,
+    mimeType: metaInput.mimeType,
+    byteSize: bytes.byteLength || metaInput.byteSize,
+    ownerUserId: verified.userId,
+  });
+
+  const contentSha256 = computeBufferSha256(bytes);
+  const existingDuplicate = await docRepo.findMaterialBySha256?.(
+    verified.userId,
+    contentSha256,
+  );
+
+  const stored = await storageAdapter.putObject(
+    {
+      originalFilename: metaInput.originalFilename,
+      mimeType: metaInput.mimeType,
+      byteSize: bytes.byteLength,
+      ownerUserId: verified.userId,
+    },
+    bytes,
+  );
+
+  const created = await docRepo.createMaterial({
+    userId: verified.userId,
+    subjectId: metaInput.subjectId,
+    chapterId: metaInput.chapterId,
+    topicId: metaInput.topicId,
+    title: metaInput.title,
+    originalFilename: metaInput.originalFilename,
+    format,
+    mimeType: metaInput.mimeType,
+    byteSize: stored.byteSize,
+    storageProvider: stored.provider,
+    storageKey: stored.storageKey,
+    blobUrl: stored.blobUrl,
+    contentSha256,
+    processingStatus: 'uploaded',
+    extractionStatus: 'pending',
+    chunkingStatus: 'pending',
+    chunkCount: 0,
+    retryCount: 0,
+  });
+
+  const { job } = await enqueueAIJobForUser(
+    verified,
+    {
+      jobType: 'document_ingestion',
+      idempotencyKey: `doc-ingest:${created.id}:0`,
+      maxAttempts: 3,
+      processImmediately: false,
+      inputPayload: { materialId: created.id },
+    },
+    { jobRepo },
+  );
+
+  await docRepo.updateMaterial(created.id, { ingestionJobId: job.id });
+
+  const workerLock = `doc-inline:${created.id}`;
+  await jobRepo.claimNextDueJob(workerLock, 60_000, {
+    userId: verified.userId,
+    jobId: job.id,
+  });
+
+  try {
+    const ingested = await runDocumentIngestionPipeline(created.id, verified.userId, {
+      docRepo,
+      storageAdapter,
+      bytesOverride: bytes,
+    });
+    await jobRepo.completeJob(job.id, workerLock, {
+      materialId: ingested.document.id,
+      chunkCount: ingested.chunks.length,
+    });
+    return {
+      ...ingested,
+      jobId: job.id,
+      isDuplicate: Boolean(existingDuplicate),
+      duplicateOfDocumentId: existingDuplicate?.id,
+    };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : 'Document ingestion failed';
+    await jobRepo.failOrScheduleRetry(job.id, workerLock, errMsg, 5_000, new Date());
+    throw err;
+  }
+}
+
+export async function finalizeBlobUploadForStudent(
+  actor: AuthenticatedActor | null | undefined,
+  rawInput: unknown,
+  deps: DocumentIngestionDeps = {},
+): Promise<{
+  document: UploadedMaterialRecord;
+  chunks: DocumentChunkRecord[];
+  retrievalMode: 'keyword' | 'vector_hybrid';
+  jobId?: string;
+  isDuplicate: boolean;
+  duplicateOfDocumentId?: string;
+}> {
+  const verified = requireAuth(actor);
+  const parsed = blobCompleteUploadSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw AppError.validation('Invalid blob upload completion payload', parsed.error.flatten());
+  }
+
+  const data = parsed.data;
+  if (!data.storageKey.startsWith(`users/${verified.userId}/docs/`)) {
+    throw AppError.forbidden('Blob storage path must stay inside your personal document prefix');
+  }
+
+  const storageAdapter = deps.storageAdapter ?? getActiveStorageAdapter();
+  const docRepo = deps.docRepo ?? getActiveDocumentRepository();
+  const curriculumRepo = deps.curriculumRepo ?? getActiveCurriculumRepository();
+  const jobRepo = deps.jobRepo ?? getActiveAIJobRepository();
+
+  if (data.subjectId) {
+    const subj = await curriculumRepo.findSubjectById(data.subjectId);
+    if (subj) assertCurriculumRecordReadable(subj, verified, 'Subject');
+  }
+  if (data.chapterId) {
+    const chap = await curriculumRepo.findChapterById(data.chapterId);
+    if (chap) assertCurriculumRecordReadable(chap, verified, 'Chapter');
+  }
+  if (data.topicId) {
+    const top = await curriculumRepo.findTopicById(data.topicId);
+    if (top) assertCurriculumRecordReadable(top, verified, 'Topic');
+  }
+
+  const format = validateUploadDescriptor({
+    originalFilename: data.originalFilename,
+    mimeType: data.mimeType,
+    byteSize: data.byteSize,
+    ownerUserId: verified.userId,
+  });
+
+  const bytes = await storageAdapter.getObjectBytes(data.blobUrl);
+  const contentSha256 = computeBufferSha256(bytes);
+  const existingDuplicate = await docRepo.findMaterialBySha256?.(
+    verified.userId,
+    contentSha256,
+  );
+
+  const created = await docRepo.createMaterial({
+    userId: verified.userId,
+    subjectId: data.subjectId,
+    chapterId: data.chapterId,
+    topicId: data.topicId,
+    title: data.title,
+    originalFilename: data.originalFilename,
+    format,
+    mimeType: data.mimeType,
+    byteSize: data.byteSize,
+    storageProvider: 'vercel_blob',
+    storageKey: data.storageKey,
+    blobUrl: data.blobUrl,
+    contentSha256,
+    processingStatus: 'uploaded',
+    extractionStatus: 'pending',
+    chunkingStatus: 'pending',
+    chunkCount: 0,
+    retryCount: 0,
+  });
+
+  const { job } = await enqueueAIJobForUser(
+    verified,
+    {
+      jobType: 'document_ingestion',
+      idempotencyKey: `doc-ingest:${created.id}:0`,
+      maxAttempts: 3,
+      processImmediately: false,
+      inputPayload: { materialId: created.id },
+    },
+    { jobRepo },
+  );
+
+  await docRepo.updateMaterial(created.id, { ingestionJobId: job.id });
+
+  const workerLock = `blob-inline:${created.id}`;
+  await jobRepo.claimNextDueJob(workerLock, 60_000, {
+    userId: verified.userId,
+    jobId: job.id,
+  });
+
+  try {
+    const ingested = await runDocumentIngestionPipeline(created.id, verified.userId, {
+      docRepo,
+      storageAdapter,
+      bytesOverride: bytes,
+    });
+    await jobRepo.completeJob(job.id, workerLock, {
+      materialId: ingested.document.id,
+      chunkCount: ingested.chunks.length,
+    });
+    return {
+      ...ingested,
+      jobId: job.id,
+      isDuplicate: Boolean(existingDuplicate),
+      duplicateOfDocumentId: existingDuplicate?.id,
+    };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : 'Document ingestion failed';
+    await jobRepo.failOrScheduleRetry(job.id, workerLock, errMsg, 5_000, new Date());
+    throw err;
+  }
+}
+
+export async function retryDocumentIngestionForStudent(
+  actor: AuthenticatedActor | null | undefined,
+  documentId: string,
+  deps: DocumentIngestionDeps = {},
+): Promise<{
+  document: UploadedMaterialRecord;
+  chunks: DocumentChunkRecord[];
+  retrievalMode: 'keyword' | 'vector_hybrid';
+}> {
+  const verified = requireAuth(actor);
+  const docRepo = deps.docRepo ?? getActiveDocumentRepository();
+  const existing = await docRepo.findMaterialById(documentId);
+  if (!existing || existing.processingStatus === 'deleted') {
+    throw AppError.notFound('Uploaded document');
+  }
+  assertResourceOwnership(verified, existing.userId);
+  if (existing.processingStatus !== 'failed') {
+    throw AppError.conflict('Only failed document uploads can be retried.');
+  }
+
+  return runDocumentIngestionPipeline(existing.id, verified.userId, deps);
 }
 
 export async function uploadAndProcessDocumentForStudent(
@@ -248,6 +689,7 @@ export async function deleteDocumentForStudent(
   actor: AuthenticatedActor | null | undefined,
   documentId: string,
   docRepo: DocumentRepository = getActiveDocumentRepository(),
+  storageAdapter: StorageAdapter = getActiveStorageAdapter(),
 ): Promise<{
   deleted: true;
   documentId: string;
@@ -264,6 +706,7 @@ export async function deleteDocumentForStudent(
     existing.id,
     verified.userId,
   );
+  await storageAdapter.deleteObject(existing.blobUrl || existing.storageKey).catch(() => undefined);
   await docRepo.updateMaterial(existing.id, {
     processingStatus: 'deleted',
     chunkCount: 0,
@@ -291,34 +734,68 @@ export async function answerQuestionFromDocumentForStudent(
   modelId: string;
 }> {
   const verified = requireAuth(actor);
-  const document = await docRepo.findMaterialById(documentId);
-  if (!document || document.processingStatus === 'deleted') {
-    throw AppError.notFound('Uploaded document');
-  }
-  assertResourceOwnership(verified, document.userId);
-
-  if (document.processingStatus !== 'ready') {
-    throw AppError.validation(
-      `Document is not ready for Q&A (status: ${document.processingStatus})`,
-    );
-  }
-
   const parsed = documentQaSchema.safeParse(rawInput);
   if (!parsed.success) {
     throw AppError.validation('Invalid document Q&A payload', parsed.error.flatten());
   }
 
-  const chunks = await docRepo.listChunksByMaterial(document.id, verified.userId);
-  if (chunks.length === 0) {
-    throw AppError.validation('No indexed chunks available for this document');
+  const targetDocIds = Array.from(
+    new Set([documentId, ...(parsed.data.documentIds ?? [])].map((id) => id.trim()).filter(Boolean)),
+  );
+
+  const verifiedDocIds: string[] = [];
+  for (const tid of targetDocIds) {
+    const doc = await docRepo.findMaterialById(tid);
+    if (!doc || doc.processingStatus === 'deleted') {
+      throw AppError.notFound('Uploaded document');
+    }
+    assertResourceOwnership(verified, doc.userId);
+    if (doc.processingStatus !== 'ready') {
+      throw AppError.validation(
+        `Document "${doc.title}" is not ready for Q&A (status: ${doc.processingStatus})`,
+      );
+    }
+    verifiedDocIds.push(doc.id);
   }
 
-  const ranked = rankAndRetrieveChunks(
-    chunks,
-    parsed.data.question,
-    parsed.data.topK,
-  );
-  const { contextXml, citations } = formatSandboxedDocumentContext(ranked);
+  const chunks = docRepo.listChunksByMaterials
+    ? await docRepo.listChunksByMaterials(verifiedDocIds, verified.userId)
+    : (
+        await Promise.all(
+          verifiedDocIds.map((id) => docRepo.listChunksByMaterial(id, verified.userId)),
+        )
+      ).flat();
+
+  if (chunks.length === 0) {
+    throw AppError.validation('No indexed chunks available for selected document(s)');
+  }
+
+  let ranked: Array<{ chunk: DocumentChunkRecord; score: number }> | null = null;
+  let queryEmbedding: number[] | undefined;
+
+  if (getActiveRetrievalMode() === 'vector_hybrid') {
+    const embeddedQuery = await generateEmbeddingsForTexts([parsed.data.question]);
+    queryEmbedding = embeddedQuery?.vectors[0];
+    if (queryEmbedding && docRepo.searchChunksByVector) {
+      ranked = await docRepo.searchChunksByVector(
+        verified.userId,
+        queryEmbedding,
+        verifiedDocIds,
+        parsed.data.topK,
+      );
+    }
+  }
+
+  const resolvedRanked =
+    ranked && ranked.length > 0
+      ? ranked
+      : rankAndRetrieveChunks(
+          chunks,
+          parsed.data.question,
+          parsed.data.topK,
+          queryEmbedding,
+        );
+  const { contextXml, citations } = formatSandboxedDocumentContext(resolvedRanked);
 
   const aiResult = await createAIHarnessManager({
     aiRepo,

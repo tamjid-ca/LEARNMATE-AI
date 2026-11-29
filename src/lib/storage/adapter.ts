@@ -1,8 +1,10 @@
 /**
  * LearnMate AI — Pluggable Object Storage Abstraction & File Validation
+ * Supports Vercel Blob in production (`BLOB_READ_WRITE_TOKEN`) and in-memory/local fallback for tests/dev.
  * Grounded in docs/PROJECT_SRS.md Sections 4.9, 10.2, and 11.
  */
 
+import { del, put } from '@vercel/blob';
 import { AppError } from '../api/errors.ts';
 import type { DocumentFormat } from '../../types/domain.ts';
 
@@ -23,6 +25,7 @@ export interface UploadFileDescriptor {
 
 export interface StoredObjectMetadata {
   storageKey: string;
+  blobUrl?: string;
   provider: 'vercel_blob' | 'local_disk';
   byteSize: number;
   mimeType: string;
@@ -34,8 +37,12 @@ export interface StorageAdapter {
     descriptor: UploadFileDescriptor,
     bytes: Uint8Array,
   ): Promise<StoredObjectMetadata>;
-  getObjectBytes(storageKey: string): Promise<Uint8Array>;
-  deleteObject(storageKey: string): Promise<void>;
+  getObjectBytes(storageKeyOrUrl: string): Promise<Uint8Array>;
+  deleteObject(storageKeyOrUrl: string): Promise<void>;
+}
+
+export function isVercelBlobConfigured(): boolean {
+  return Boolean(process.env.BLOB_READ_WRITE_TOKEN?.trim());
 }
 
 export function validateUploadDescriptor(descriptor: UploadFileDescriptor): DocumentFormat {
@@ -56,4 +63,110 @@ export function validateUploadDescriptor(descriptor: UploadFileDescriptor): Docu
     throw AppError.validation(`File extension does not match MIME type (${format})`);
   }
   return format;
+}
+
+export class VercelBlobStorageAdapter implements StorageAdapter {
+  async putObject(
+    descriptor: UploadFileDescriptor,
+    bytes: Uint8Array,
+  ): Promise<StoredObjectMetadata> {
+    const format = validateUploadDescriptor(descriptor);
+    const sanitizedName = descriptor.originalFilename.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const pathname = `users/${descriptor.ownerUserId}/docs/${Date.now()}-${sanitizedName}`;
+    const blob = await put(pathname, Buffer.from(bytes), {
+      access: 'public',
+      contentType: descriptor.mimeType,
+      addRandomSuffix: true,
+    });
+    return {
+      storageKey: blob.pathname,
+      blobUrl: blob.url,
+      provider: 'vercel_blob',
+      byteSize: bytes.byteLength,
+      mimeType: descriptor.mimeType,
+      format,
+    };
+  }
+
+  async getObjectBytes(storageKeyOrUrl: string): Promise<Uint8Array> {
+    if (!storageKeyOrUrl.startsWith('http://') && !storageKeyOrUrl.startsWith('https://')) {
+      throw new AppError('NOT_FOUND', 'Blob download requires a valid blob URL', 404);
+    }
+    const headers: Record<string, string> = {};
+    const token = process.env.BLOB_READ_WRITE_TOKEN?.trim();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const response = await fetch(storageKeyOrUrl, { headers });
+    if (!response.ok) {
+      throw new AppError(
+        'INTERNAL_ERROR',
+        'Unable to fetch uploaded document bytes from object storage.',
+        502,
+      );
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
+  async deleteObject(storageKeyOrUrl: string): Promise<void> {
+    if (!storageKeyOrUrl) return;
+    await del(storageKeyOrUrl);
+  }
+}
+
+export class LocalMemoryStorageAdapter implements StorageAdapter {
+  private readonly objects = new Map<string, Uint8Array>();
+
+  async putObject(
+    descriptor: UploadFileDescriptor,
+    bytes: Uint8Array,
+  ): Promise<StoredObjectMetadata> {
+    const format = validateUploadDescriptor(descriptor);
+    const sanitizedName = descriptor.originalFilename.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const storageKey = `users/${descriptor.ownerUserId}/docs/${Date.now()}-${sanitizedName}`;
+    this.objects.set(storageKey, Uint8Array.from(bytes));
+    return {
+      storageKey,
+      provider: 'local_disk',
+      byteSize: bytes.byteLength,
+      mimeType: descriptor.mimeType,
+      format,
+    };
+  }
+
+  seedObject(storageKey: string, bytes: Uint8Array): void {
+    this.objects.set(storageKey, Uint8Array.from(bytes));
+  }
+
+  async getObjectBytes(storageKeyOrUrl: string): Promise<Uint8Array> {
+    const found = this.objects.get(storageKeyOrUrl);
+    if (!found) {
+      throw AppError.notFound('Stored document payload');
+    }
+    return Uint8Array.from(found);
+  }
+
+  async deleteObject(storageKeyOrUrl: string): Promise<void> {
+    this.objects.delete(storageKeyOrUrl);
+  }
+}
+
+let activeStorageAdapterOverride: StorageAdapter | null = null;
+let fallbackMemoryStorageAdapter: LocalMemoryStorageAdapter | null = null;
+
+export function setActiveStorageAdapter(adapter: StorageAdapter | null): void {
+  activeStorageAdapterOverride = adapter;
+}
+
+export function getActiveStorageAdapter(): StorageAdapter {
+  if (activeStorageAdapterOverride) {
+    return activeStorageAdapterOverride;
+  }
+  if (isVercelBlobConfigured()) {
+    return new VercelBlobStorageAdapter();
+  }
+  if (!fallbackMemoryStorageAdapter) {
+    fallbackMemoryStorageAdapter = new LocalMemoryStorageAdapter();
+  }
+  return fallbackMemoryStorageAdapter;
 }
