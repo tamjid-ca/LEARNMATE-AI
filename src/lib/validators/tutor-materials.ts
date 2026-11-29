@@ -9,6 +9,12 @@ import {
   LANGUAGES,
   MATERIAL_TYPES,
 } from '../../types/domain.ts';
+import {
+  MATERIAL_DETAIL_LEVELS,
+  MATERIAL_FORMATTING_STYLES,
+  MATERIAL_LENGTHS,
+  MATERIAL_SECTION_KEYS,
+} from '../../config/learning-materials-catalog.ts';
 
 export const TUTOR_RESPONSE_STYLES = [
   'explanation',
@@ -91,30 +97,60 @@ export const rateTutorMessageSchema = z
   })
   .strict();
 
+export const materialGenerationOptionsSchema = z
+  .object({
+    detailLevel: z.enum(MATERIAL_DETAIL_LEVELS).optional(),
+    length: z.enum(MATERIAL_LENGTHS).optional(),
+    formattingStyle: z.enum(MATERIAL_FORMATTING_STYLES).optional(),
+    includeExamples: z.boolean().optional(),
+    includePracticeQuestions: z.boolean().optional(),
+    includeSummary: z.boolean().optional(),
+    targetExamFocus: z.string().trim().max(160).optional(),
+  })
+  .strict();
+
 export const generateMaterialSchema = z
   .object({
     subjectId: z.string().trim().max(64).optional(),
     chapterId: z.string().trim().max(64).optional(),
     topicId: z.string().trim().max(64).optional(),
+    topicIds: z.array(z.string().trim().min(1).max(64)).max(12).optional(),
     customTopicTitle: z.string().trim().min(2).max(200).optional(),
     uploadedMaterialId: z.string().trim().max(64).optional(),
+    uploadedMaterialIds: z.array(z.string().trim().min(1).max(64)).max(8).optional(),
+    savedMaterialIds: z.array(z.string().trim().min(1).max(64)).max(8).optional(),
     materialType: z.enum(MATERIAL_TYPES),
+    templateId: z.string().trim().max(64).optional(),
     language: z.enum(LANGUAGES).default('en'),
     explanationDepth: z.enum(EXPLANATION_DEPTHS).default('intermediate'),
     customInstructions: z.string().trim().max(1000).optional(),
+    generationOptions: materialGenerationOptionsSchema.optional(),
+    overrideModelId: z.string().trim().max(120).optional(),
     saveToLibrary: z.boolean().default(true),
     regenerate: z.boolean().default(false),
   })
   .strict()
-  .refine((v) => Boolean(v.topicId?.trim() || v.customTopicTitle?.trim()), {
-    message: 'Either a syllabus topic or a custom topic title is required',
-  });
+  .refine(
+    (v) =>
+      Boolean(
+        v.topicId?.trim() ||
+          v.customTopicTitle?.trim() ||
+          (v.topicIds && v.topicIds.length > 0) ||
+          v.uploadedMaterialId?.trim() ||
+          (v.uploadedMaterialIds && v.uploadedMaterialIds.length > 0) ||
+          (v.savedMaterialIds && v.savedMaterialIds.length > 0),
+      ),
+    {
+      message: 'Select at least one curriculum topic, custom topic, uploaded document, or saved material',
+    },
+  );
 
 export const updateMaterialSchema = z
   .object({
     title: z.string().trim().min(2).max(240).optional(),
     contentMarkdown: z.string().trim().min(5).max(50_000).optional(),
     isSavedToLibrary: z.boolean().optional(),
+    isFavorite: z.boolean().optional(),
     isFlagged: z.boolean().optional(),
   })
   .strict()
@@ -123,6 +159,7 @@ export const updateMaterialSchema = z
       v.title !== undefined ||
       v.contentMarkdown !== undefined ||
       v.isSavedToLibrary !== undefined ||
+      v.isFavorite !== undefined ||
       v.isFlagged !== undefined,
     { message: 'At least one material field must be updated' },
   );
@@ -137,9 +174,31 @@ export const materialFilterQuerySchema = z.object({
     .union([z.boolean(), z.enum(['true', 'false'])])
     .transform((v) => v === true || v === 'true')
     .optional(),
+  favoritesOnly: z
+    .union([z.boolean(), z.enum(['true', 'false'])])
+    .transform((v) => v === true || v === 'true')
+    .optional(),
+  search: z.string().trim().max(160).optional(),
+  sortBy: z.enum(['newest', 'oldest', 'updated', 'title']).default('newest'),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
+
+export const regenerateMaterialSectionSchema = z
+  .object({
+    sectionKey: z.enum(MATERIAL_SECTION_KEYS),
+    customInstructions: z.string().trim().max(800).optional(),
+    explanationDepth: z.enum(EXPLANATION_DEPTHS).optional(),
+    overrideModelId: z.string().trim().max(120).optional(),
+  })
+  .strict();
+
+export const duplicateMaterialSchema = z
+  .object({
+    title: z.string().trim().min(2).max(240).optional(),
+    saveToLibrary: z.boolean().default(true),
+  })
+  .strict();
 
 export const adminModerateMaterialSchema = z
   .object({

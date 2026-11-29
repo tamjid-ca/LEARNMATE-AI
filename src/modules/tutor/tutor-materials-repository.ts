@@ -77,6 +77,23 @@ export interface StructuredMaterialSections {
   practicePrompts: string[];
 }
 
+export interface MaterialSourceRefs {
+  topicIds?: string[];
+  uploadedMaterialIds?: string[];
+  savedMaterialIds?: string[];
+  customTopicTitle?: string;
+}
+
+export interface MaterialGenerationOptions {
+  detailLevel?: 'concise' | 'standard' | 'comprehensive';
+  length?: 'short' | 'medium' | 'long';
+  formattingStyle?: 'structured' | 'exam_focused' | 'bullet_digest' | 'cornell_notes';
+  includeExamples?: boolean;
+  includePracticeQuestions?: boolean;
+  includeSummary?: boolean;
+  targetExamFocus?: string;
+}
+
 export interface GeneratedContentRecord {
   id: string;
   userId: string;
@@ -92,8 +109,13 @@ export interface GeneratedContentRecord {
   explanationDepth: ExplanationDepth;
   modelId: string;
   isSavedToLibrary: boolean;
+  isFavorite?: boolean;
   isPublishedByAdmin: boolean;
   isFlagged: boolean;
+  templateId?: string;
+  customTopicTitle?: string;
+  sourceRefs?: MaterialSourceRefs;
+  generationOptions?: MaterialGenerationOptions;
   cacheKey?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -107,6 +129,9 @@ export interface MaterialQueryFilter {
   materialType?: MaterialType;
   language?: SupportedLanguage;
   savedOnly?: boolean;
+  favoritesOnly?: boolean;
+  search?: string;
+  sortBy?: 'newest' | 'oldest' | 'updated' | 'title';
   page: number;
   limit: number;
 }
@@ -243,8 +268,13 @@ function mapDocToGeneratedContent(doc: Record<string, unknown>): GeneratedConten
     explanationDepth: (doc.explanationDepth as ExplanationDepth) ?? 'intermediate',
     modelId: String(doc.modelId ?? 'openrouter/free'),
     isSavedToLibrary: doc.isSavedToLibrary !== false,
+    isFavorite: Boolean(doc.isFavorite),
     isPublishedByAdmin: Boolean(doc.isPublishedByAdmin),
     isFlagged: Boolean(doc.isFlagged),
+    templateId: doc.templateId ? String(doc.templateId) : undefined,
+    customTopicTitle: doc.customTopicTitle ? String(doc.customTopicTitle) : undefined,
+    sourceRefs: (doc.sourceRefs as MaterialSourceRefs) ?? undefined,
+    generationOptions: (doc.generationOptions as MaterialGenerationOptions) ?? undefined,
     cacheKey: doc.cacheKey ? String(doc.cacheKey) : undefined,
     createdAt: doc.createdAt ? new Date(String(doc.createdAt)) : new Date(),
     updatedAt: doc.updatedAt ? new Date(String(doc.updatedAt)) : new Date(),
@@ -437,6 +467,7 @@ export class MongooseTutorMaterialsRepository implements TutorMaterialsRepositor
       userId: new mongoose.Types.ObjectId(filter.userId),
     };
     if (filter.savedOnly) query.isSavedToLibrary = true;
+    if (filter.favoritesOnly) query.isFavorite = true;
     if (filter.subjectId && mongoose.Types.ObjectId.isValid(filter.subjectId)) {
       query.subjectId = new mongoose.Types.ObjectId(filter.subjectId);
     }
@@ -448,10 +479,24 @@ export class MongooseTutorMaterialsRepository implements TutorMaterialsRepositor
     }
     if (filter.materialType) query.materialType = filter.materialType;
     if (filter.language) query.language = filter.language;
+    if (filter.search?.trim()) {
+      const escaped = filter.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(escaped, 'i');
+      query.$or = [{ title: regex }, { contentMarkdown: regex }, { customTopicTitle: regex }];
+    }
+
+    const sortSpec: Record<string, 1 | -1> =
+      filter.sortBy === 'oldest'
+        ? { createdAt: 1 }
+        : filter.sortBy === 'updated'
+          ? { updatedAt: -1 }
+          : filter.sortBy === 'title'
+            ? { title: 1, createdAt: -1 }
+            : { createdAt: -1 };
 
     const skip = Math.max(0, (filter.page - 1) * filter.limit);
     const [docs, total] = await Promise.all([
-      Model.find(query).sort({ createdAt: -1 }).skip(skip).limit(filter.limit).lean(),
+      Model.find(query).sort(sortSpec).skip(skip).limit(filter.limit).lean(),
       Model.countDocuments(query),
     ]);
     return {
@@ -504,8 +549,13 @@ export class MongooseTutorMaterialsRepository implements TutorMaterialsRepositor
       explanationDepth: data.explanationDepth,
       modelId: data.modelId,
       isSavedToLibrary: data.isSavedToLibrary,
+      isFavorite: Boolean(data.isFavorite),
       isPublishedByAdmin: data.isPublishedByAdmin,
       isFlagged: data.isFlagged,
+      templateId: data.templateId,
+      customTopicTitle: data.customTopicTitle,
+      sourceRefs: data.sourceRefs,
+      generationOptions: data.generationOptions,
       cacheKey: data.cacheKey,
     });
     return mapDocToGeneratedContent(unwrapMongooseDoc(created));
@@ -692,13 +742,28 @@ export class InMemoryTutorMaterialsRepository implements TutorMaterialsRepositor
   ): Promise<{ items: GeneratedContentRecord[]; total: number }> {
     let all = Array.from(this.materials.values()).filter((m) => m.userId === filter.userId);
     if (filter.savedOnly) all = all.filter((m) => m.isSavedToLibrary);
+    if (filter.favoritesOnly) all = all.filter((m) => Boolean(m.isFavorite));
     if (filter.subjectId) all = all.filter((m) => m.subjectId === filter.subjectId);
     if (filter.chapterId) all = all.filter((m) => m.chapterId === filter.chapterId);
     if (filter.topicId) all = all.filter((m) => m.topicId === filter.topicId);
     if (filter.materialType) all = all.filter((m) => m.materialType === filter.materialType);
     if (filter.language) all = all.filter((m) => m.language === filter.language);
+    if (filter.search?.trim()) {
+      const needle = filter.search.trim().toLowerCase();
+      all = all.filter(
+        (m) =>
+          m.title.toLowerCase().includes(needle) ||
+          m.contentMarkdown.toLowerCase().includes(needle) ||
+          Boolean(m.customTopicTitle?.toLowerCase().includes(needle)),
+      );
+    }
 
-    all.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    all.sort((a, b) => {
+      if (filter.sortBy === 'oldest') return a.createdAt.getTime() - b.createdAt.getTime();
+      if (filter.sortBy === 'updated') return b.updatedAt.getTime() - a.updatedAt.getTime();
+      if (filter.sortBy === 'title') return a.title.localeCompare(b.title);
+      return b.createdAt.getTime() - a.createdAt.getTime();
+    });
     const total = all.length;
     const skip = Math.max(0, (filter.page - 1) * filter.limit);
     const items = all.slice(skip, skip + filter.limit).map((m) => ({ ...m }));

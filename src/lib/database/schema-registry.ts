@@ -406,14 +406,23 @@ export const SCHEMA_REGISTRY: Record<CollectionName, CollectionBlueprint> = {
       },
       modelId: { type: 'String', required: true },
       isSavedToLibrary: { type: 'Boolean', defaultValue: true },
+      isFavorite: { type: 'Boolean', defaultValue: false },
       isPublishedByAdmin: { type: 'Boolean', defaultValue: false },
       isFlagged: { type: 'Boolean', defaultValue: false },
+      templateId: { type: 'String' },
+      customTopicTitle: { type: 'String' },
+      sourceRefs: { type: 'Subdocument' },
+      generationOptions: { type: 'Subdocument' },
       cacheKey: { type: 'String' },
     },
     indexes: [
       {
         fields: { userId: 1, isSavedToLibrary: 1, materialType: 1, createdAt: -1 },
         description: 'Student personal study library filtering',
+      },
+      {
+        fields: { userId: 1, isFavorite: 1, updatedAt: -1 },
+        description: 'Student favorite study materials lookup',
       },
       { fields: { userId: 1, topicId: 1, materialType: 1 }, description: 'Topic material lookup' },
       { fields: { cacheKey: 1 }, sparse: true, description: 'Reusable content cache lookup' },
