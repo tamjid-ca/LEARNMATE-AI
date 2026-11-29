@@ -28,7 +28,7 @@ import {
   getActiveAIRepository,
   type AIRepository,
 } from '../ai/ai-repository.ts';
-import { executeStructuredAITask } from '../ai/ai-service.ts';
+import { executeHarnessStructured } from '../ai/harness/harness-manager.ts';
 import {
   getActiveCurriculumRepository,
   type CurriculumRepository,
@@ -341,9 +341,10 @@ export async function generateAIFlashcardsForStudent(
   if (sourceNotesText) userPromptParts.push(sourceNotesText);
   if (data.customInstructions) userPromptParts.push(data.customInstructions);
 
-  const aiGenerated = await executeStructuredAITask(
+  const aiGenerated = await executeHarnessStructured(
     {
       userId: verified.userId,
+      actorRole: verified.role,
       taskType: 'flashcards',
       schema: structuredFlashcardOutputSchema,
       variables: {
@@ -354,8 +355,7 @@ export async function generateAIFlashcardsForStudent(
       },
       bypassCache: true,
     },
-    aiRepo,
-    transport,
+    { aiRepo, curriculumRepo, transport },
   );
 
   const now = new Date();

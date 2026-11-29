@@ -36,11 +36,9 @@ import {
   type AIRepository,
 } from '../ai/ai-repository.ts';
 import {
-  computeAICacheKey,
-  executeAITask,
-  executeStructuredAITask,
-  streamAITask,
-} from '../ai/ai-service.ts';
+  computeHarnessCacheKey,
+  createAIHarnessManager,
+} from '../ai/harness/harness-manager.ts';
 import {
   getActiveCurriculumRepository,
   type CurriculumRepository,
@@ -403,6 +401,7 @@ export async function sendTutorMessageForStudent(
   const styleDirective = buildTutorStyleDirective(responseStyle);
   const taskInput = {
     userId: verified.userId,
+    actorRole: verified.role,
     taskType: 'tutor' as const,
     conversationHistory: historyWindow,
     variables: {
@@ -416,17 +415,18 @@ export async function sendTutorMessageForStudent(
     },
   };
 
+  const harness = createAIHarnessManager({ aiRepo, curriculumRepo, transport });
   let aiResultContent: string;
   let aiModelId: string;
   let sseStream: ReadableStream<Uint8Array> | undefined;
 
   if (stream) {
-    const streamed = await streamAITask(taskInput, aiRepo, transport);
+    const streamed = await harness.streamChat(taskInput);
     aiResultContent = streamed.result.content;
     aiModelId = streamed.result.modelId;
     sseStream = streamed.stream;
   } else {
-    const executed = await executeAITask(taskInput, aiRepo, transport);
+    const executed = await harness.executeText(taskInput);
     aiResultContent = executed.content;
     aiModelId = executed.modelId;
   }
@@ -663,7 +663,7 @@ export async function generateLearningMaterialForStudent(
     userPrompt: data.customInstructions || 'Follow official board and exam syllabus standards.',
   };
 
-  const cacheKey = computeAICacheKey(taskType, variables);
+  const cacheKey = computeHarnessCacheKey(taskType, variables);
   if (!data.regenerate && !data.customInstructions) {
     const existingSaved = await repo.findMaterialByCacheKey(verified.userId, cacheKey);
     if (existingSaved) {
@@ -686,18 +686,19 @@ export async function generateLearningMaterialForStudent(
   let wasCached = false;
 
   try {
-    const aiGenerated = await executeStructuredAITask(
-      {
-        userId: verified.userId,
-        taskType,
-        schema: structuredMaterialOutputSchema,
-        variables,
-        cacheKey,
-        bypassCache: data.regenerate,
-      },
+    const aiGenerated = await createAIHarnessManager({
       aiRepo,
+      curriculumRepo,
       transport,
-    );
+    }).executeStructured({
+      userId: verified.userId,
+      actorRole: verified.role,
+      taskType,
+      schema: structuredMaterialOutputSchema,
+      variables,
+      cacheKey,
+      bypassCache: data.regenerate,
+    });
     structuredData = {
       ...aiGenerated.data,
       formulasOrDefinitions: aiGenerated.data.formulasOrDefinitions ?? [],
@@ -719,25 +720,26 @@ export async function generateLearningMaterialForStudent(
     // Graceful Markdown fallback when an OpenRouter model emits Markdown instead of strict JSON
     const catalogEntry = LEARNING_MATERIAL_CATALOG.find((m) => m.type === data.materialType);
     const label = catalogEntry?.labelEn ?? data.materialType;
-    const markdownFallback = await executeAITask(
-      {
-        userId: verified.userId,
-        taskType: 'tutor',
-        bypassCache: data.regenerate,
-        variables: {
-          language: data.language,
-          depth: data.explanationDepth,
-          curriculumContext: effectiveCurriculumContext,
-          topicTitle: effectiveTopicTitle,
-          customInstructions: `Produce clean, well-structured Markdown study material (${label}). Do NOT return JSON.`,
-          userPrompt: `Create a comprehensive ${label} for "${effectiveTopicTitle}". ${
-            data.customInstructions || 'Include clear headings, summary points, key definitions/formulas, and 3 self-check questions.'
-          }`,
-        },
-      },
+    const markdownFallback = await createAIHarnessManager({
       aiRepo,
+      curriculumRepo,
       transport,
-    );
+    }).executeText({
+      userId: verified.userId,
+      actorRole: verified.role,
+      taskType: 'tutor',
+      bypassCache: data.regenerate,
+      variables: {
+        language: data.language,
+        depth: data.explanationDepth,
+        curriculumContext: effectiveCurriculumContext,
+        topicTitle: effectiveTopicTitle,
+        customInstructions: `Produce clean, well-structured Markdown study material (${label}). Do NOT return JSON.`,
+        userPrompt: `Create a comprehensive ${label} for "${effectiveTopicTitle}". ${
+          data.customInstructions || 'Include clear headings, summary points, key definitions/formulas, and 3 self-check questions.'
+        }`,
+      },
+    });
     structuredData = parseMarkdownToStructuredMaterial(
       markdownFallback.content,
       `${effectiveTopicTitle} — ${label}`,

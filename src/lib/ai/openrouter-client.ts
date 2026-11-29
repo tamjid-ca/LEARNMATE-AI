@@ -5,9 +5,27 @@
 
 import { DEFAULT_OPENROUTER_BASE_URL, DEFAULT_OPENROUTER_MODEL } from './config.ts';
 
+export interface OpenRouterToolDefinition {
+  type: 'function';
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}
+
+export interface OpenRouterToolCall {
+  id: string;
+  name: string;
+  argumentsJson: string;
+}
+
 export interface OpenRouterMessage {
-  role: 'system' | 'user' | 'assistant';
+  role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
+  name?: string;
+  toolCallId?: string;
+  toolCalls?: OpenRouterToolCall[];
 }
 
 export interface OpenRouterCompletionRequest {
@@ -17,6 +35,9 @@ export interface OpenRouterCompletionRequest {
   maxTokens?: number;
   timeoutMs?: number;
   responseFormatJson?: boolean;
+  tools?: OpenRouterToolDefinition[];
+  toolChoice?: 'auto' | 'none';
+  signal?: AbortSignal;
 }
 
 export interface OpenRouterCompletionResponse {
@@ -25,6 +46,7 @@ export interface OpenRouterCompletionResponse {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  toolCalls?: OpenRouterToolCall[];
 }
 
 export type OpenRouterTransport = (
@@ -66,8 +88,33 @@ async function defaultFetchOpenRouterTransport(
   const controller = new AbortController();
   const timeoutMs = req.timeoutMs ?? 30_000;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (req.signal) {
+    if (req.signal.aborted) {
+      controller.abort();
+    } else {
+      req.signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
 
-  const executeHttpCall = async (includeJsonFormat: boolean): Promise<Response> => {
+  const serializedMessages = req.messages.map((m) => {
+    const base: Record<string, unknown> = { role: m.role, content: m.content };
+    if (m.name) base.name = m.name;
+    if (m.toolCallId) base.tool_call_id = m.toolCallId;
+    if (m.toolCalls && m.toolCalls.length > 0) {
+      base.tool_calls = m.toolCalls.map((tc) => ({
+        id: tc.id,
+        type: 'function',
+        function: { name: tc.name, arguments: tc.argumentsJson },
+      }));
+    }
+    return base;
+  });
+
+  const executeHttpCall = async (
+    includeJsonFormat: boolean,
+    includeTools: boolean,
+  ): Promise<Response> => {
     return fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -78,21 +125,29 @@ async function defaultFetchOpenRouterTransport(
       },
       body: JSON.stringify({
         model: req.model || DEFAULT_OPENROUTER_MODEL,
-        messages: req.messages,
+        messages: serializedMessages,
         temperature: req.temperature ?? 0.3,
         max_tokens: req.maxTokens ?? 2000,
         ...(includeJsonFormat ? { response_format: { type: 'json_object' } } : {}),
+        ...(includeTools && req.tools && req.tools.length > 0
+          ? { tools: req.tools, tool_choice: req.toolChoice ?? 'auto' }
+          : {}),
       }),
       signal: controller.signal,
     });
   };
 
   try {
-    let response = await executeHttpCall(Boolean(req.responseFormatJson));
+    let response = await executeHttpCall(
+      Boolean(req.responseFormatJson),
+      Boolean(req.tools && req.tools.length > 0),
+    );
 
-    // Many free models routed via openrouter/free reject response_format: json_object with HTTP 400/422.
-    if (!response.ok && req.responseFormatJson && (response.status === 400 || response.status === 422)) {
-      response = await executeHttpCall(false);
+    // Many free models routed via openrouter/free reject response_format or tools with HTTP 400/422.
+    if (!response.ok && (response.status === 400 || response.status === 422)) {
+      if (req.responseFormatJson || (req.tools && req.tools.length > 0)) {
+        response = await executeHttpCall(false, false);
+      }
     }
 
     if (!response.ok) {
@@ -104,7 +159,15 @@ async function defaultFetchOpenRouterTransport(
 
     const data = (await response.json()) as {
       model?: string;
-      choices?: Array<{ message?: { content?: string } }>;
+      choices?: Array<{
+        message?: {
+          content?: string | null;
+          tool_calls?: Array<{
+            id?: string;
+            function?: { name?: string; arguments?: string };
+          }>;
+        };
+      }>;
       usage?: {
         prompt_tokens?: number;
         completion_tokens?: number;
@@ -112,8 +175,17 @@ async function defaultFetchOpenRouterTransport(
       };
     };
 
-    const content = data.choices?.[0]?.message?.content?.trim() ?? '';
-    if (!content) {
+    const message = data.choices?.[0]?.message;
+    const content = message?.content?.trim() ?? '';
+    const toolCalls: OpenRouterToolCall[] = (message?.tool_calls ?? [])
+      .filter((tc) => Boolean(tc.function?.name))
+      .map((tc, index) => ({
+        id: tc.id || `call_${index + 1}`,
+        name: String(tc.function?.name),
+        argumentsJson: typeof tc.function?.arguments === 'string' ? tc.function.arguments : '{}',
+      }));
+
+    if (!content && toolCalls.length === 0) {
       throw new Error('OpenRouter returned an empty completion choice');
     }
 
@@ -127,9 +199,13 @@ async function defaultFetchOpenRouterTransport(
       promptTokens,
       completionTokens,
       totalTokens,
+      ...(toolCalls.length > 0 ? { toolCalls } : {}),
     };
   } finally {
     clearTimeout(timer);
+    if (req.signal) {
+      req.signal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 

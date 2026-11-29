@@ -33,7 +33,7 @@ import {
   type AIRepository,
   getActiveAIRepository,
 } from '../ai/ai-repository.ts';
-import { executeStructuredAITask } from '../ai/ai-service.ts';
+import { executeHarnessStructured } from '../ai/harness/harness-manager.ts';
 import {
   type CurriculumRepository,
   getActiveCurriculumRepository,
@@ -437,9 +437,10 @@ export async function createStudyPlanForStudent(
       .join('; ');
     const userPrompt = `Daily Study Minutes: ${input.dailyStudyMinutes}, Target Date: ${toDateKey(targetDate)}, Weak Topics: ${adaptiveSignals.weakTopicTitles.join(', ') || 'None yet'}, Due Flashcards: ${adaptiveSignals.dueFlashcardCount}`;
 
-    const aiResult = await executeStructuredAITask(
+    const aiResult = await executeHarnessStructured(
       {
         userId: authed.userId,
+        actorRole: authed.role,
         taskType: 'planner',
         schema: structuredPlannerSuggestionSchema,
         variables: {
@@ -448,8 +449,7 @@ export async function createStudyPlanForStudent(
           language: input.language,
         },
       },
-      aiRepo,
-      aiTransport,
+      { aiRepo, curriculumRepo, plannerRepo, transport: aiTransport },
     );
     aiSummary = aiResult.data.aiSummary;
     aiPriorityTopicCodes = aiResult.data.priorityTopicCodes ?? [];

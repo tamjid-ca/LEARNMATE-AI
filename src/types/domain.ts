@@ -150,6 +150,57 @@ export const AI_TASK_TYPES = [
 ] as const;
 export type AITaskType = (typeof AI_TASK_TYPES)[number];
 
+export const AI_HARNESS_MODES = [
+  'general_tutor',
+  'exam_prep',
+  'concept_explainer',
+  'research_assistant',
+  'problem_solver',
+  'document_assistant',
+] as const;
+export type AIHarnessMode = (typeof AI_HARNESS_MODES)[number];
+
+export const AI_RESPONSE_FORMATS = [
+  'structured',
+  'concise',
+  'socratic',
+  'step_by_step',
+] as const;
+export type AIResponseFormat = (typeof AI_RESPONSE_FORMATS)[number];
+
+export const AI_CITATION_STYLES = ['inline', 'footnotes', 'none'] as const;
+export type AICitationStyle = (typeof AI_CITATION_STYLES)[number];
+
+export const AI_JOB_TYPES = [
+  'material_generation',
+  'quiz_generation',
+  'flashcard_generation',
+  'planner_advice',
+  'document_ingestion',
+  'research_answer',
+] as const;
+export type AIJobType = (typeof AI_JOB_TYPES)[number];
+
+export const AI_JOB_STATUSES = [
+  'pending',
+  'processing',
+  'completed',
+  'failed',
+  'retry_scheduled',
+  'cancelled',
+] as const;
+export type AIJobStatus = (typeof AI_JOB_STATUSES)[number];
+
+export const AI_TOOL_NAMES = [
+  'lookup_curriculum',
+  'lookup_topic_detail',
+  'search_uploaded_documents',
+  'study_plan_context',
+  'web_search',
+  'fetch_webpage',
+] as const;
+export type AIToolName = (typeof AI_TOOL_NAMES)[number];
+
 export const COLLECTION_NAMES = [
   'users',
   'educationSystems',
@@ -175,6 +226,8 @@ export const COLLECTION_NAMES = [
   'progressRecords',
   'notifications',
   'aiUsageLogs',
+  'userHarnessSettings',
+  'aiJobs',
   'promptTemplates',
   'appSettings',
   'feedbackReports',

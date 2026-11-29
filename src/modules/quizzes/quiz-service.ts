@@ -28,7 +28,7 @@ import {
   getActiveAIRepository,
   type AIRepository,
 } from '../ai/ai-repository.ts';
-import { executeStructuredAITask } from '../ai/ai-service.ts';
+import { executeHarnessStructured } from '../ai/harness/harness-manager.ts';
 import {
   getActiveCurriculumRepository,
   type CurriculumRepository,
@@ -194,9 +194,10 @@ export async function generateQuizForStudent(
 
   const typeInstructions = `Allowed Question Types: ${data.questionTypes.join(', ')}. Generate exactly ${data.questionCount} questions (${data.mode === 'mock_exam' ? 'Formal Timed Mock Examination' : 'Practice Quiz'}). ${data.customInstructions ?? ''}`.trim();
 
-  const aiGenerated = await executeStructuredAITask(
+  const aiGenerated = await executeHarnessStructured(
     {
       userId: verified.userId,
+      actorRole: verified.role,
       taskType: 'quiz_generation',
       schema: structuredQuizOutputSchema,
       variables: {
@@ -209,8 +210,7 @@ export async function generateQuizForStudent(
       },
       bypassCache: true,
     },
-    aiRepo,
-    transport,
+    { aiRepo, curriculumRepo, transport },
   );
 
   const effectiveTopicIds =
@@ -465,9 +465,10 @@ export async function submitQuizAttemptForStudent(
 
     if (question.questionType === 'short_answer') {
       if (shortAnswerText && shortAnswerText.length > 0) {
-        const evalResult = await executeStructuredAITask(
+        const evalResult = await executeHarnessStructured(
           {
             userId: verified.userId,
+            actorRole: verified.role,
             taskType: 'quiz_evaluation',
             schema: structuredShortAnswerEvaluationSchema,
             variables: {
@@ -478,8 +479,7 @@ export async function submitQuizAttemptForStudent(
             },
             bypassCache: true,
           },
-          aiRepo,
-          transport,
+          { aiRepo, transport },
         );
 
         const ratio = Math.min(1, Math.max(0, evalResult.data.scoreRatio));

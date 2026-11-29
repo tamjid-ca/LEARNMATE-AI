@@ -26,6 +26,10 @@ export interface AIPlatformConfig {
   dailyRequestLimitPerStudent: number;
   dailyTokenLimitPerStudent: number;
   enableResponseCaching: boolean;
+  allowedUserModels?: string[];
+  allowUserModelOverride?: boolean;
+  maxToolsPerTurn?: number;
+  disabledTools?: string[];
   updatedAt: Date;
 }
 
@@ -55,6 +59,8 @@ export interface AIUsageLogRecord {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  toolsInvoked?: string[];
+  jobId?: string;
   sanitizedError?: string;
   createdAt: Date;
 }
@@ -129,6 +135,9 @@ export function buildDefaultPlatformConfig(
     dailyRequestLimitPerStudent: 50,
     dailyTokenLimitPerStudent: 120_000,
     enableResponseCaching: true,
+    allowUserModelOverride: true,
+    maxToolsPerTurn: 3,
+    disabledTools: [],
     updatedAt: new Date(),
   };
 }
@@ -162,6 +171,10 @@ function mapDocToUsageLog(doc: Record<string, unknown>): AIUsageLogRecord {
     promptTokens: typeof doc.promptTokens === 'number' ? doc.promptTokens : 0,
     completionTokens: typeof doc.completionTokens === 'number' ? doc.completionTokens : 0,
     totalTokens: typeof doc.totalTokens === 'number' ? doc.totalTokens : 0,
+    toolsInvoked: Array.isArray(doc.toolsInvoked)
+      ? doc.toolsInvoked.map((item) => String(item))
+      : undefined,
+    jobId: doc.jobId ? String(doc.jobId) : undefined,
     sanitizedError: doc.sanitizedError ? String(doc.sanitizedError) : undefined,
     createdAt: doc.createdAt ? new Date(String(doc.createdAt)) : new Date(),
   };
@@ -236,6 +249,18 @@ export class MongooseAIRepository implements AIRepository {
         typeof val.enableResponseCaching === 'boolean'
           ? val.enableResponseCaching
           : defaults.enableResponseCaching,
+      allowedUserModels: Array.isArray(val.allowedUserModels)
+        ? val.allowedUserModels.map((m) => String(m))
+        : undefined,
+      allowUserModelOverride:
+        typeof val.allowUserModelOverride === 'boolean'
+          ? val.allowUserModelOverride
+          : defaults.allowUserModelOverride,
+      maxToolsPerTurn:
+        typeof val.maxToolsPerTurn === 'number' ? val.maxToolsPerTurn : defaults.maxToolsPerTurn,
+      disabledTools: Array.isArray(val.disabledTools)
+        ? val.disabledTools.map((t) => String(t))
+        : defaults.disabledTools,
       updatedAt: doc.updatedAt ? new Date(String(doc.updatedAt)) : new Date(),
     };
   }
@@ -257,6 +282,10 @@ export class MongooseAIRepository implements AIRepository {
       dailyTokenLimitPerStudent:
         patch.dailyTokenLimitPerStudent ?? current.dailyTokenLimitPerStudent,
       enableResponseCaching: patch.enableResponseCaching ?? current.enableResponseCaching,
+      allowedUserModels: patch.allowedUserModels ?? current.allowedUserModels,
+      allowUserModelOverride: patch.allowUserModelOverride ?? current.allowUserModelOverride,
+      maxToolsPerTurn: patch.maxToolsPerTurn ?? current.maxToolsPerTurn,
+      disabledTools: patch.disabledTools ?? current.disabledTools,
       updatedAt: new Date(),
     };
 
@@ -348,6 +377,9 @@ export class MongooseAIRepository implements AIRepository {
       ...(entry.userId && mongoose.Types.ObjectId.isValid(entry.userId)
         ? { userId: new mongoose.Types.ObjectId(entry.userId) }
         : { userId: undefined }),
+      ...(entry.jobId && mongoose.Types.ObjectId.isValid(entry.jobId)
+        ? { jobId: new mongoose.Types.ObjectId(entry.jobId) }
+        : { jobId: undefined }),
     });
     return mapDocToUsageLog(created as unknown as Record<string, unknown>);
   }
@@ -496,6 +528,10 @@ export class InMemoryAIRepository implements AIRepository {
       dailyTokenLimitPerStudent:
         patch.dailyTokenLimitPerStudent ?? this.config.dailyTokenLimitPerStudent,
       enableResponseCaching: patch.enableResponseCaching ?? this.config.enableResponseCaching,
+      allowedUserModels: patch.allowedUserModels ?? this.config.allowedUserModels,
+      allowUserModelOverride: patch.allowUserModelOverride ?? this.config.allowUserModelOverride,
+      maxToolsPerTurn: patch.maxToolsPerTurn ?? this.config.maxToolsPerTurn,
+      disabledTools: patch.disabledTools ?? this.config.disabledTools,
       updatedAt: new Date(),
     };
     return this.getPlatformConfig();

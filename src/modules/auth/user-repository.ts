@@ -109,6 +109,8 @@ const USER_OWNED_COLLECTIONS_TO_PURGE: readonly CollectionName[] = [
   'documentChunks',
   'progressRecords',
   'notifications',
+  'userHarnessSettings',
+  'aiJobs',
   'feedbackReports',
   'educationLabelConfigs',
 ];

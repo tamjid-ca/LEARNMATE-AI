@@ -3,17 +3,15 @@
  * Implements SRS Section 4.12 (FR-ADMIN-006..009), Section 4.13 (FR-AI-001..011), and Section 7.
  */
 
-import { createHash } from 'node:crypto';
 import type { z } from 'zod';
-import { AI_TASK_REGISTRY } from '../../lib/ai/config.ts';
 import {
-  createSSEStreamFromText,
+  AI_TASK_REGISTRY,
+} from '../../lib/ai/config.ts';
+import {
   getOpenRouterTransport,
-  sanitizeProviderError,
   type OpenRouterMessage,
   type OpenRouterTransport,
 } from '../../lib/ai/openrouter-client.ts';
-import { interpolatePromptTemplate } from '../../lib/ai/prompt-templates.ts';
 import { AppError } from '../../lib/api/errors.ts';
 import { buildPaginationMeta, type PaginationMeta } from '../../lib/api/response.ts';
 import { requirePermission, type AuthenticatedActor } from '../../lib/auth/rbac.ts';
@@ -21,7 +19,6 @@ import {
   aiUsageLogQuerySchema,
   updateAiPlatformConfigSchema,
   upsertPromptTemplateSchema,
-  validateStructuredAIOutput,
 } from '../../lib/validators/ai.ts';
 import type { AITaskType } from '../../types/domain.ts';
 import {
@@ -31,6 +28,10 @@ import {
   type AIUsageLogRecord,
   type PromptTemplateRecord,
 } from './ai-repository.ts';
+import {
+  computeHarnessCacheKey,
+  createAIHarnessManager,
+} from './harness/harness-manager.ts';
 
 export interface ExecuteAITaskInput {
   userId?: string;
@@ -67,80 +68,7 @@ export function computeAICacheKey(
   taskType: AITaskType,
   variables: Record<string, string | number | undefined>,
 ): string {
-  const sortedEntries = Object.entries(variables)
-    .filter(([, v]) => v !== undefined)
-    .sort(([a], [b]) => a.localeCompare(b));
-  const digest = createHash('sha256')
-    .update(JSON.stringify({ taskType, sortedEntries }))
-    .digest('hex')
-    .slice(0, 32);
-  return `${taskType}:${digest}`;
-}
-
-async function enforceUserDailyQuota(
-  userId: string | undefined,
-  taskType: AITaskType,
-  platformConfig: AIPlatformConfig,
-  repo: AIRepository,
-): Promise<void> {
-  if (!userId) return;
-  const startOfDay = new Date();
-  startOfDay.setUTCHours(0, 0, 0, 0);
-
-  const stats = await repo.getUserDailyUsageStats(userId, startOfDay);
-  if (stats.requestCount >= platformConfig.dailyRequestLimitPerStudent) {
-    await repo.recordUsageLog({
-      userId,
-      taskType,
-      modelId: platformConfig.taskModels[taskType] || platformConfig.defaultModel,
-      fallbackUsed: false,
-      status: 'rate_limited',
-      latencyMs: 0,
-      promptTokens: 0,
-      completionTokens: 0,
-      totalTokens: 0,
-      sanitizedError: `Daily AI request limit (${platformConfig.dailyRequestLimitPerStudent}) reached`,
-    });
-    throw AppError.rateLimited(
-      `You have reached your daily limit of ${platformConfig.dailyRequestLimitPerStudent} AI generations. Please try again tomorrow.`,
-    );
-  }
-
-  if (stats.totalTokens >= platformConfig.dailyTokenLimitPerStudent) {
-    await repo.recordUsageLog({
-      userId,
-      taskType,
-      modelId: platformConfig.taskModels[taskType] || platformConfig.defaultModel,
-      fallbackUsed: false,
-      status: 'rate_limited',
-      latencyMs: 0,
-      promptTokens: 0,
-      completionTokens: 0,
-      totalTokens: 0,
-      sanitizedError: `Daily AI token quota (${platformConfig.dailyTokenLimitPerStudent}) reached`,
-    });
-    throw AppError.rateLimited(
-      'You have reached your daily AI token allowance. Please continue studying saved materials and try again tomorrow.',
-    );
-  }
-}
-
-function buildCandidateModelChain(
-  taskType: AITaskType,
-  platformConfig: AIPlatformConfig,
-): string[] {
-  const primary =
-    platformConfig.taskModels[taskType] ||
-    platformConfig.defaultModel ||
-    AI_TASK_REGISTRY[taskType].defaultModel;
-  const candidates = [
-    primary,
-    ...platformConfig.fallbackModels,
-    ...AI_TASK_REGISTRY[taskType].fallbackModels,
-  ];
-  // Deduplicate while keeping order, but ensure at least 2 attempts if only 1 unique model id exists
-  const unique = Array.from(new Set(candidates.filter(Boolean)));
-  return unique.length > 0 ? unique : ['openrouter/free'];
+  return computeHarnessCacheKey(taskType, variables);
 }
 
 export async function executeAITask(
@@ -148,124 +76,17 @@ export async function executeAITask(
   repo: AIRepository = getActiveAIRepository(),
   transport: OpenRouterTransport = getOpenRouterTransport(),
 ): Promise<ExecuteAITaskResult> {
-  const platformConfig = await repo.getPlatformConfig();
-  await enforceUserDailyQuota(input.userId, input.taskType, platformConfig, repo);
-
-  const effectiveCacheKey =
-    input.cacheKey ??
-    (platformConfig.enableResponseCaching && !input.conversationHistory?.length
-      ? computeAICacheKey(input.taskType, input.variables)
-      : undefined);
-
-  if (platformConfig.enableResponseCaching && !input.bypassCache && effectiveCacheKey) {
-    const cached = await repo.getCachedOutput(effectiveCacheKey);
-    if (cached) {
-      await repo.recordUsageLog({
-        userId: input.userId,
-        taskType: input.taskType,
-        modelId: cached.modelId,
-        fallbackUsed: false,
-        status: 'cached',
-        latencyMs: 0,
-        promptTokens: 0,
-        completionTokens: 0,
-        totalTokens: 0,
-      });
-      return {
-        content: cached.text,
-        modelId: cached.modelId,
-        fallbackUsed: false,
-        cached: true,
-        latencyMs: 0,
-        promptTokens: 0,
-        completionTokens: 0,
-        totalTokens: 0,
-      };
-    }
-  }
-
-  const template = await repo.getActivePromptTemplate(input.taskType);
-  const taskCfg = AI_TASK_REGISTRY[input.taskType];
-  const systemMessage = interpolatePromptTemplate(template.systemPrompt, input.variables);
-  const userMessage = interpolatePromptTemplate(template.userPromptTemplate, input.variables);
-
-  const messages: OpenRouterMessage[] = [
-    { role: 'system', content: systemMessage },
-    ...(input.conversationHistory ?? []),
-    { role: 'user', content: userMessage },
-  ];
-
-  const candidateModels = buildCandidateModelChain(input.taskType, platformConfig);
-  const startedAt = Date.now();
-  let lastError: unknown = null;
-
-  for (let idx = 0; idx < candidateModels.length; idx += 1) {
-    const model = candidateModels[idx]!;
-    const fallbackUsed = idx > 0;
-    try {
-      const response = await transport({
-        model,
-        messages,
-        temperature: input.temperatureOverride ?? template.temperature ?? taskCfg.temperature,
-        maxTokens: input.maxTokensOverride ?? template.maxOutputTokens ?? taskCfg.maxOutputTokens,
-        timeoutMs: taskCfg.timeoutMs,
-        responseFormatJson: taskCfg.requiresStructuredOutput,
-      });
-
-      const latencyMs = Math.max(1, Date.now() - startedAt);
-      await repo.recordUsageLog({
-        userId: input.userId,
-        taskType: input.taskType,
-        modelId: response.modelId,
-        fallbackUsed,
-        status: 'success',
-        latencyMs,
-        promptTokens: response.promptTokens,
-        completionTokens: response.completionTokens,
-        totalTokens: response.totalTokens,
-      });
-
-      if (platformConfig.enableResponseCaching && effectiveCacheKey) {
-        await repo.setCachedOutput(effectiveCacheKey, {
-          text: response.content,
-          modelId: response.modelId,
-        });
-      }
-
-      return {
-        content: response.content,
-        modelId: response.modelId,
-        fallbackUsed,
-        cached: false,
-        latencyMs,
-        promptTokens: response.promptTokens,
-        completionTokens: response.completionTokens,
-        totalTokens: response.totalTokens,
-      };
-    } catch (err) {
-      lastError = err;
-    }
-  }
-
-  const latencyMs = Math.max(1, Date.now() - startedAt);
-  const sanitizedError = sanitizeProviderError(lastError);
-  await repo.recordUsageLog({
-    userId: input.userId,
-    taskType: input.taskType,
-    modelId: candidateModels[0] ?? 'openrouter/free',
-    fallbackUsed: candidateModels.length > 1,
-    status: 'provider_error',
-    latencyMs,
-    promptTokens: 0,
-    completionTokens: 0,
-    totalTokens: 0,
-    sanitizedError,
-  });
-
-  throw AppError.aiProvider(
-    'The AI study service is temporarily unavailable or rate-limited. Please try again shortly.',
-    { reason: sanitizedError },
-  );
+  const result = await createAIHarnessManager({ aiRepo: repo, transport }).executeText(input);
+  return {
+    content: result.content,
+    modelId: result.modelId,
+    fallbackUsed: result.fallbackUsed,
+    cached: result.cached,
+    latencyMs: result.latencyMs,
+    promptTokens: result.promptTokens,
+    completionTokens: result.completionTokens,
+    totalTokens: result.totalTokens,
+  };
 }
 
 export async function executeStructuredAITask<T>(
@@ -273,152 +94,21 @@ export async function executeStructuredAITask<T>(
   repo: AIRepository = getActiveAIRepository(),
   transport: OpenRouterTransport = getOpenRouterTransport(),
 ): Promise<ExecuteStructuredAITaskResult<T>> {
-  const platformConfig = await repo.getPlatformConfig();
-  await enforceUserDailyQuota(input.userId, input.taskType, platformConfig, repo);
-
-  const effectiveCacheKey =
-    input.cacheKey ??
-    (platformConfig.enableResponseCaching
-      ? computeAICacheKey(input.taskType, input.variables)
-      : undefined);
-
-  if (platformConfig.enableResponseCaching && !input.bypassCache && effectiveCacheKey) {
-    const cached = await repo.getCachedOutput(effectiveCacheKey);
-    if (cached) {
-      const validatedCache = validateStructuredAIOutput(cached.text, input.schema);
-      if (validatedCache.success) {
-        await repo.recordUsageLog({
-          userId: input.userId,
-          taskType: input.taskType,
-          modelId: cached.modelId,
-          fallbackUsed: false,
-          status: 'cached',
-          latencyMs: 0,
-          promptTokens: 0,
-          completionTokens: 0,
-          totalTokens: 0,
-        });
-        return {
-          data: validatedCache.data,
-          content: cached.text,
-          modelId: cached.modelId,
-          fallbackUsed: false,
-          cached: true,
-          latencyMs: 0,
-          promptTokens: 0,
-          completionTokens: 0,
-          totalTokens: 0,
-          attemptsUsed: 0,
-        };
-      }
-    }
-  }
-
-  const template = await repo.getActivePromptTemplate(input.taskType);
-  const taskCfg = AI_TASK_REGISTRY[input.taskType];
-  const systemMessage = interpolatePromptTemplate(template.systemPrompt, input.variables);
-  const baseUserMessage = interpolatePromptTemplate(template.userPromptTemplate, input.variables);
-
-  const candidateModels = buildCandidateModelChain(input.taskType, platformConfig);
-  const maxAttempts = Math.min(3, Math.max(1, taskCfg.maxValidationRetries + 1));
-  const startedAt = Date.now();
-
-  let repairHint = '';
-  let lastValidationError = '';
-  let lastProviderError: unknown = null;
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const model = candidateModels[Math.min(attempt - 1, candidateModels.length - 1)]!;
-    const fallbackUsed = attempt > 1;
-    const messages: OpenRouterMessage[] = [
-      { role: 'system', content: systemMessage },
-      {
-        role: 'user',
-        content: repairHint
-          ? `${baseUserMessage}\n\n[SCHEMA REPAIR REQUIRED]: Your previous response failed validation (${repairHint}). Return ONLY valid JSON matching the required schema.`
-          : baseUserMessage,
-      },
-    ];
-
-    try {
-      const response = await transport({
-        model,
-        messages,
-        temperature: input.temperatureOverride ?? template.temperature ?? taskCfg.temperature,
-        maxTokens: input.maxTokensOverride ?? template.maxOutputTokens ?? taskCfg.maxOutputTokens,
-        timeoutMs: taskCfg.timeoutMs,
-        responseFormatJson: true,
-      });
-
-      const validation = validateStructuredAIOutput(response.content, input.schema);
-      if (validation.success) {
-        const latencyMs = Math.max(1, Date.now() - startedAt);
-        await repo.recordUsageLog({
-          userId: input.userId,
-          taskType: input.taskType,
-          modelId: response.modelId,
-          fallbackUsed,
-          status: 'success',
-          latencyMs,
-          promptTokens: response.promptTokens,
-          completionTokens: response.completionTokens,
-          totalTokens: response.totalTokens,
-        });
-
-        if (platformConfig.enableResponseCaching && effectiveCacheKey) {
-          await repo.setCachedOutput(effectiveCacheKey, {
-            text: response.content,
-            modelId: response.modelId,
-          });
-        }
-
-        return {
-          data: validation.data,
-          content: response.content,
-          modelId: response.modelId,
-          fallbackUsed,
-          cached: false,
-          latencyMs,
-          promptTokens: response.promptTokens,
-          completionTokens: response.completionTokens,
-          totalTokens: response.totalTokens,
-          attemptsUsed: attempt,
-        };
-      }
-
-      lastValidationError = validation.error;
-      repairHint = validation.error;
-    } catch (err) {
-      lastProviderError = err;
-      repairHint = sanitizeProviderError(err);
-    }
-  }
-
-  const latencyMs = Math.max(1, Date.now() - startedAt);
-  const status = lastValidationError ? 'validation_failed' : 'provider_error';
-  const sanitizedError = sanitizeProviderError(
-    lastValidationError || lastProviderError || 'Structured output validation failed',
+  const result = await createAIHarnessManager({ aiRepo: repo, transport }).executeStructured<T>(
+    input,
   );
-
-  await repo.recordUsageLog({
-    userId: input.userId,
-    taskType: input.taskType,
-    modelId: candidateModels[0] ?? 'openrouter/free',
-    fallbackUsed: maxAttempts > 1,
-    status,
-    latencyMs,
-    promptTokens: 0,
-    completionTokens: 0,
-    totalTokens: 0,
-    sanitizedError,
-  });
-
-  throw AppError.aiProvider(
-    lastValidationError
-      ? 'The AI model returned an invalid structure after bounded repair retries. Please try again.'
-      : 'The AI study service is temporarily unavailable or rate-limited.',
-    { status, reason: sanitizedError },
-  );
+  return {
+    data: result.data,
+    content: result.content,
+    modelId: result.modelId,
+    fallbackUsed: result.fallbackUsed,
+    cached: result.cached,
+    latencyMs: result.latencyMs,
+    promptTokens: result.promptTokens,
+    completionTokens: result.completionTokens,
+    totalTokens: result.totalTokens,
+    attemptsUsed: result.attemptsUsed,
+  };
 }
 
 export async function streamAITask(
@@ -429,12 +119,20 @@ export async function streamAITask(
   stream: ReadableStream<Uint8Array>;
   result: ExecuteAITaskResult;
 }> {
-  const result = await executeAITask(input, repo, transport);
-  const stream = createSSEStreamFromText(result.content, result.modelId, {
-    fallbackUsed: result.fallbackUsed,
-    cached: result.cached,
-  });
-  return { stream, result };
+  const streamed = await createAIHarnessManager({ aiRepo: repo, transport }).streamChat(input);
+  return {
+    stream: streamed.stream,
+    result: {
+      content: streamed.result.content,
+      modelId: streamed.result.modelId,
+      fallbackUsed: streamed.result.fallbackUsed,
+      cached: streamed.result.cached,
+      latencyMs: streamed.result.latencyMs,
+      promptTokens: streamed.result.promptTokens,
+      completionTokens: streamed.result.completionTokens,
+      totalTokens: streamed.result.totalTokens,
+    },
+  };
 }
 
 /**
@@ -488,6 +186,18 @@ export async function updateAdminAIConfig(
         : {}),
       ...(parsed.data.enableResponseCaching !== undefined
         ? { enableResponseCaching: parsed.data.enableResponseCaching }
+        : {}),
+      ...(parsed.data.allowedUserModels !== undefined
+        ? { allowedUserModels: parsed.data.allowedUserModels }
+        : {}),
+      ...(parsed.data.allowUserModelOverride !== undefined
+        ? { allowUserModelOverride: parsed.data.allowUserModelOverride }
+        : {}),
+      ...(parsed.data.maxToolsPerTurn !== undefined
+        ? { maxToolsPerTurn: parsed.data.maxToolsPerTurn }
+        : {}),
+      ...(parsed.data.disabledTools !== undefined
+        ? { disabledTools: parsed.data.disabledTools }
         : {}),
     },
     verified.userId,

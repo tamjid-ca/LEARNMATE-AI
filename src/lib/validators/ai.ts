@@ -33,6 +33,10 @@ export const updateAiPlatformConfigSchema = z
     dailyRequestLimitPerStudent: z.coerce.number().int().min(1).max(1000).optional(),
     dailyTokenLimitPerStudent: z.coerce.number().int().min(500).max(2_000_000).optional(),
     enableResponseCaching: z.boolean().optional(),
+    allowedUserModels: z.array(z.string().trim().min(2).max(120)).max(25).optional(),
+    allowUserModelOverride: z.boolean().optional(),
+    maxToolsPerTurn: z.coerce.number().int().min(0).max(6).optional(),
+    disabledTools: z.array(z.string().trim().min(2).max(60)).max(12).optional(),
   })
   .strict();
 

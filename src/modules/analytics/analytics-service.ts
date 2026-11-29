@@ -28,7 +28,7 @@ import {
   type AIRepository,
   getActiveAIRepository,
 } from '../ai/ai-repository.ts';
-import { executeStructuredAITask } from '../ai/ai-service.ts';
+import { executeHarnessStructured } from '../ai/harness/harness-manager.ts';
 import {
   getActiveUserRepository,
   type NotificationPreferences,
@@ -831,9 +831,10 @@ export async function getStudentAnalyticsDashboard(
 
   if (query.refreshAiRecommendations) {
     try {
-      const aiResult = await executeStructuredAITask(
+      const aiResult = await executeHarnessStructured(
         {
           userId: authed.userId,
+          actorRole: authed.role,
           taskType: 'recommendations',
           schema: structuredRecommendationOutputSchema,
           variables: {
@@ -842,8 +843,7 @@ export async function getStudentAnalyticsDashboard(
             language: query.language,
           },
         },
-        aiRepo,
-        aiTransport,
+        { aiRepo, curriculumRepo, plannerRepo, transport: aiTransport },
       );
       if (aiResult.data.recommendations[0]) {
         const aiRec = aiResult.data.recommendations[0];

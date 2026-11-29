@@ -29,10 +29,7 @@ import {
   getActiveAIRepository,
   type AIRepository,
 } from '../ai/ai-repository.ts';
-import {
-  executeAITask,
-  executeStructuredAITask,
-} from '../ai/ai-service.ts';
+import { createAIHarnessManager } from '../ai/harness/harness-manager.ts';
 import {
   getActiveFlashcardRepository,
   type FlashcardDeckRecord,
@@ -323,20 +320,21 @@ export async function answerQuestionFromDocumentForStudent(
   );
   const { contextXml, citations } = formatSandboxedDocumentContext(ranked);
 
-  const aiResult = await executeAITask(
-    {
-      userId: verified.userId,
-      taskType: 'document_qa',
-      variables: {
-        documentContext: contextXml,
-        language: parsed.data.language,
-        userPrompt: parsed.data.question,
-      },
-      bypassCache: true,
-    },
+  const aiResult = await createAIHarnessManager({
     aiRepo,
+    docRepo,
     transport,
-  );
+  }).executeText({
+    userId: verified.userId,
+    actorRole: verified.role,
+    taskType: 'document_qa',
+    variables: {
+      documentContext: contextXml,
+      language: parsed.data.language,
+      userPrompt: parsed.data.question,
+    },
+    bypassCache: true,
+  });
 
   return {
     answer: aiResult.content,
@@ -394,24 +392,25 @@ export async function generateDerivativeFromDocumentForStudent(
       data.materialType ??
       (data.target === 'summary' ? 'chapter_summary' : 'detailed_notes');
 
-    const aiGenerated = await executeStructuredAITask(
-      {
-        userId: verified.userId,
-        taskType: data.target === 'summary' ? 'summarization' : 'explanation',
-        schema: structuredMaterialOutputSchema,
-        variables: {
-          topicTitle: document.title,
-          curriculumContext: `Uploaded Document: ${document.originalFilename}`,
-          materialType,
-          language: data.language,
-          depth: data.explanationDepth,
-          userPrompt: `Ground all notes strictly in these sandboxed document chunks:\n${contextXml}`,
-        },
-        bypassCache: true,
-      },
+    const aiGenerated = await createAIHarnessManager({
       aiRepo,
+      docRepo,
       transport,
-    );
+    }).executeStructured({
+      userId: verified.userId,
+      actorRole: verified.role,
+      taskType: data.target === 'summary' ? 'summarization' : 'explanation',
+      schema: structuredMaterialOutputSchema,
+      variables: {
+        topicTitle: document.title,
+        curriculumContext: `Uploaded Document: ${document.originalFilename}`,
+        materialType,
+        language: data.language,
+        depth: data.explanationDepth,
+        userPrompt: `Ground all notes strictly in these sandboxed document chunks:\n${contextXml}`,
+      },
+      bypassCache: true,
+    });
 
     const createdMaterial = await tutorMaterialsRepo.createMaterial({
       userId: verified.userId,
@@ -444,24 +443,25 @@ export async function generateDerivativeFromDocumentForStudent(
   }
 
   if (data.target === 'quiz') {
-    const aiQuiz = await executeStructuredAITask(
-      {
-        userId: verified.userId,
-        taskType: 'quiz_generation',
-        schema: structuredQuizOutputSchema,
-        variables: {
-          topicTitle: document.title,
-          curriculumContext: `Uploaded Document: ${document.originalFilename}`,
-          difficulty: data.difficulty,
-          questionCount: data.itemCount,
-          language: data.language,
-          userPrompt: `Ground all quiz questions strictly in these sandboxed document chunks:\n${contextXml}`,
-        },
-        bypassCache: true,
-      },
+    const aiQuiz = await createAIHarnessManager({
       aiRepo,
+      docRepo,
       transport,
-    );
+    }).executeStructured({
+      userId: verified.userId,
+      actorRole: verified.role,
+      taskType: 'quiz_generation',
+      schema: structuredQuizOutputSchema,
+      variables: {
+        topicTitle: document.title,
+        curriculumContext: `Uploaded Document: ${document.originalFilename}`,
+        difficulty: data.difficulty,
+        questionCount: data.itemCount,
+        language: data.language,
+        userPrompt: `Ground all quiz questions strictly in these sandboxed document chunks:\n${contextXml}`,
+      },
+      bypassCache: true,
+    });
 
     const createdQuiz = await quizRepo.createQuiz({
       userId: verified.userId,
@@ -506,22 +506,23 @@ export async function generateDerivativeFromDocumentForStudent(
   }
 
   // target === 'flashcards'
-  const aiCards = await executeStructuredAITask(
-    {
-      userId: verified.userId,
-      taskType: 'flashcards',
-      schema: structuredFlashcardOutputSchema,
-      variables: {
-        topicTitle: document.title,
-        curriculumContext: `Uploaded Document: ${document.originalFilename}`,
-        language: data.language,
-        userPrompt: `Generate ${data.itemCount} flashcards grounded strictly in these sandboxed document chunks:\n${contextXml}`,
-      },
-      bypassCache: true,
-    },
+  const aiCards = await createAIHarnessManager({
     aiRepo,
+    docRepo,
     transport,
-  );
+  }).executeStructured({
+    userId: verified.userId,
+    actorRole: verified.role,
+    taskType: 'flashcards',
+    schema: structuredFlashcardOutputSchema,
+    variables: {
+      topicTitle: document.title,
+      curriculumContext: `Uploaded Document: ${document.originalFilename}`,
+      language: data.language,
+      userPrompt: `Generate ${data.itemCount} flashcards grounded strictly in these sandboxed document chunks:\n${contextXml}`,
+    },
+    bypassCache: true,
+  });
 
   const createdDeck = await flashcardRepo.createDeck({
     userId: verified.userId,
