@@ -1,7 +1,7 @@
 # LearnMate AI — Remediation Context
 
 ## Current Status
-CURRENT_PHASE: 06
+CURRENT_PHASE: 07
 STATUS: COMPLETE
 
 > **Baseline Note:** Original SRS States 00–12 are COMPLETE at commit `d83eee5`. Original **State 13 (Deployment and Production Readiness)** will execute immediately after Remediation Phases `01`–`09` complete.
@@ -17,7 +17,7 @@ STATUS: COMPLETE
 [docs/REMEDIATION_PLAN.md](docs/REMEDIATION_PLAN.md)
 
 ## Current Issues
-1. **Workflow Polish Gaps**: Study Planner (`/planner`) still needs the 5-step guided creation wizard and harness integration (scheduled for **Phase 07**). Study Materials (`/materials`) and Flashcards (`/flashcards`) have been redesigned in **Phases 05–06**.
+1. **Workflow Polish Gaps**: Study Materials (`/materials`), Flashcards (`/flashcards`), and Study Planner (`/planner`) have been redesigned in **Phases 05–07**. Remaining cross-module E2E verification & final polish are scheduled for **Phase 09**.
 2. **Vercel-Incompatible RAG Pipeline**: Client `file.text()` + JSON upload, missing `@vercel/blob` storage adapter, regex extraction, inline sync processing, and embedding env mismatch (scheduled for **Phase 08**).
 
 ## Completed Phases
@@ -41,16 +41,20 @@ STATUS: COMPLETE
   - Exposed `/api/v1/materials/templates` (`GET`), `/api/v1/materials/[materialId]/duplicate` (`POST`), and `/api/v1/materials/[materialId]/regenerate-section` (`POST`), plus `isFavorite` toggling via `PATCH /api/v1/materials/[materialId]`.
   - Built modular Study Materials UI (`src/components/materials/{types,material-wizard,material-reader,materials-workspace}.tsx` + `<Suspense>` wrapper in `src/app/(student)/materials/page.tsx`) with 4-step Guided Material Wizard, 6 workspace tabs (`All`, `Create Wizard`, `Saved`, `Recent`, `Favorites`, `Templates`), search/subject/format/sort filtering, inline editing, duplication, single-section AI refresh modal, `.md` download, Print, `ConfirmDialog` delete, and cross-module Tutor/Quiz/Flashcard links.
   - Added `NEXT_DIST_DIR` support in `next.config.mjs` (+ `.next-build/` in `.gitignore`) and added `tests/phase-05-materials.test.ts` (4 passing tests).
-- **Phase 06 — Flashcards Redesign + Auth Session / Sidebar Profile & Admin-UI Cleanup (COMPLETE)**:
+- **Phase 06 — Flashcards Redesign + Auth Session / Sidebar Profile & Admin-UI Cleanup (COMPLETE — `2c96813`)**:
   - Added global `AuthSessionContext` (`useAuthSession()`) inside `src/components/providers/app-providers.tsx` hydrating `/api/v1/auth/me` and exposing `signOut()` (`/api/v1/auth/logout`); wired `setSessionUser` in `src/app/(auth)/login/page.tsx` and `src/app/(auth)/register/page.tsx`.
   - Updated `src/components/shared/app-shell.tsx`, `src/app/(public)/page.tsx`, and `src/app/admin/layout.tsx`: hid `Sign In` button once authenticated, replaced top/bottom Admin Console entry points (and redirected `/admin/*` -> `/dashboard`), and placed the clickable **User Profile** dropdown (`Profile & Preferences`, `Education System & Labels`, and `Sign Out`) cleanly in the bottom sidebar footer (both desktop sticky sidebar & mobile drawer).
   - Extended `flashcardDecks` (`collectionName`, `isArchived`, collection index) across `src/lib/database/schema-registry.ts`, `src/modules/flashcards/flashcard-repository.ts`, and `src/lib/validators/flashcards.ts`.
   - Upgraded `src/modules/flashcards/flashcard-service.ts` (`lastReviewedAt` enrichment, `updateDeckForStudent`, `duplicateDeckForStudent`, `collectionName` & `isArchived` persistence) and `src/app/api/v1/flashcards/[id]/route.ts` (`action=duplicate` `POST`, `type=deck` `PATCH`).
   - Added `prefers-reduced-motion`-aware 3D flip styles in `src/app/globals.css`, built modular UI (`src/components/flashcards/{types,flip-review-stage,deck-dialogs,flashcards-workspace}.tsx` + `<Suspense>` page shell in `src/app/(student)/flashcards/page.tsx`) with Overview/Start Reviewing dashboard, collections grid, keyboard (`Space`, `1`–`4`, `H`) + swipe 3D flip stage, real measured card view duration (`Date.now() - cardShownAt`), SM-2 next-interval previews, and `tests/phase-06-flashcards.test.ts` (3 passing tests).
+- **Phase 07 — Study Planner Redesign (COMPLETE)**:
+  - Extended `studyPlans` (`goalType`, `revisionPreference`, `dailySessionCount`, `commitments`, `chapterIds`) across `src/lib/database/schema-registry.ts`, `src/modules/planner/planner-repository.ts`, and `src/lib/validators/planner.ts` (including `enforceCapacityFeasibility`).
+  - Upgraded `src/modules/planner/scheduler-engine.ts` (`computePerDayNetCapacities`, commitment-subtracted per-day allocation & rescheduling, `chapterIds` scope filtering, and `revisionPreference` cadence) & `src/modules/planner/planner-service.ts` (preserving completed tasks on recalculate/reschedule, custom exam/subject support, strict `FR-PLAN-011` honest weighting guard, and `AIHarnessManager` `planner` recommendations).
+  - Built modular Study Planner UI (`src/components/planner/{types,planner-wizard,task-dialog,planner-workspace}.tsx` + `<Suspense>` page shell in `src/app/(student)/planner/page.tsx`) with 5-Step Guided Creation Wizard, missed-tasks Smart Reschedule alert, Today/Calendar/Roadmap/Timeline tabs, and task CRUD dialog; added `tests/phase-07-planner.test.ts` (3 passing tests).
 
 ## Current Phase
-- **Objective**: Phase 06 + Auth/Sidebar Profile & Admin-UI cleanup implemented and verified cleanly (`tsc --noEmit` 0 errors, `lint` 0 violations across 217 files, `75/75` passing tests across 18 suites, clean `next build`).
-- **Files Created/Updated**: `src/components/providers/app-providers.tsx`, `src/components/shared/app-shell.tsx`, `src/app/(auth)/{login,register}/page.tsx`, `src/app/(public)/page.tsx`, `src/app/admin/layout.tsx`, `src/app/globals.css`, `src/lib/database/schema-registry.ts`, `src/lib/validators/flashcards.ts`, `src/modules/flashcards/flashcard-{repository,service}.ts`, `src/app/api/v1/flashcards/[id]/route.ts`, `src/components/flashcards/{types,flip-review-stage,deck-dialogs,flashcards-workspace}.tsx`, `src/app/(student)/flashcards/page.tsx`, and `tests/phase-06-flashcards.test.ts`.
+- **Objective**: Phase 07 implemented and verified cleanly (`tsc --noEmit` 0 errors, `lint` 0 violations across 221 files, `78/78` passing tests across 19 suites, clean `next build`).
+- **Files Created/Updated**: `src/lib/database/schema-registry.ts`, `src/lib/validators/planner.ts`, `src/modules/planner/{planner-repository,scheduler-engine,planner-service}.ts`, `src/components/planner/{types,planner-wizard,task-dialog,planner-workspace}.tsx`, `src/app/(student)/planner/page.tsx`, and `tests/phase-07-planner.test.ts`.
 
 ## Education Architecture
 - **Current Schemas**: 30 compiled collections (`27` SRS collections + `educationLabelConfigs` + `userHarnessSettings` + `aiJobs`) with owner-partitioned unique indexes on `educationSystems`, `educationLevels`, `examinations`, `subjects`, `userHarnessSettings`, and `aiJobs`.
@@ -70,12 +74,13 @@ STATUS: COMPLETE
 - **Phase 04 Additions**: Sticky desktop sidebar in `AppShell`; modular `src/components/ai-elements/*` suite (`AIChatContainer`, `AIMessageItem`, `AIMessageScroller`, `AIPromptInput`, `ToolActivityList`, `SourcesPanel`, `InlineCitation`, `AIModelSelector`, `AIConfirmation`); inline citation hovercards in `MarkdownRenderer`; `HarnessSettingsSheet`; refactored research-capable `/tutor` workspace.
 - **Phase 05 Additions**: Guided 4-step `MaterialWizard` (`src/components/materials/material-wizard.tsx`), rich `MaterialReader` with section-level AI refresh modal & `ConfirmDialog` delete (`src/components/materials/material-reader.tsx`), and multi-tab `MaterialsWorkspace` (`src/components/materials/materials-workspace.tsx`) integrating `useEducationLabels` and `sonner` toasts.
 - **Phase 06 + Navigation Polish Additions**: `useAuthSession()` provider hiding `Sign In` when signed in, bottom sidebar clickable Profile + `Sign Out` menu replacing Admin Console (`AppShell` & landing header), 3D card flip animations (`globals.css` w/ `prefers-reduced-motion`), `FlipReviewStage` (`Space`, `1`–`4`, `H`, real durationMs), `DeckFormDialog`/`AIDeckGenerateDialog`/`DeckCardsDialog`, and `FlashcardsWorkspace`.
+- **Phase 07 Additions**: 5-step `PlannerWizard` (Goal/Custom Exam/Personal Goal -> Subjects/Proficiency/Chapter Scope -> Availability/Commitments -> Revision Cadence -> Live Feasibility Preview), `StudyTaskDialog` + `ConfirmDialog`, and tabbed `PlannerWorkspace` (`Today & Tasks`, `Weekly Calendar`, `Subject Roadmap`, `Timeline`).
 
 ## Testing
-- **Commands Executed (Phase 06 Verification)**: `npm run typecheck && npm run lint && npm test` and `NEXT_DIST_DIR=.next-build npm run build`
-- **Passed**: TypeScript `0` errors; Lint `0` violations across `217` source files; Vitest `75/75` passing across `18` suites (`state-01`..`12` + `phase-01`..`phase-06`); `next build` production bundle compiled cleanly.
+- **Commands Executed (Phase 07 Verification)**: `npm run typecheck && npm run lint && npm test` and `NEXT_DIST_DIR=.next-build npm run build`
+- **Passed**: TypeScript `0` errors; Lint `0` violations across `221` source files; Vitest `78/78` passing across `19` suites (`state-01`..`12` + `phase-01`..`phase-07`); `next build` production bundle compiled cleanly.
 - **Failed**: None.
-- **Outstanding Tests**: `phase-07`..`phase-09` test suites and Playwright E2E + Vercel Preview RAG verification.
+- **Outstanding Tests**: `phase-08`..`phase-09` test suites and Playwright E2E + Vercel Preview RAG verification.
 
 ## Blockers
 - `TAVILY_API_KEY` or `BRAVE_SEARCH_API_KEY` optional for live web search calls (unconfigured environments handled gracefully with `WebSearchUnavailableError`).
@@ -88,9 +93,9 @@ STATUS: COMPLETE
 - Removed separate Admin Console UI entry points (users manage their own education systems/content directly), hid top `Sign In` once signed in, and moved the clickable User Profile & `Sign Out` menu to the bottom sidebar footer.
 
 ## Next Action
-- **Exact Next Phase**: **Phase 07 — Study Planner Redesign**.
+- **Exact Next Phase**: **Phase 08 — Complete RAG System Rework for Vercel Production Compatibility**.
 - **First Tasks**:
-  1. Extend `studyPlans` in `src/lib/database/schema-registry.ts`, `src/modules/planner/planner-repository.ts`, and `src/lib/validators/planner.ts` with optional `goalType` (`standard_exam | custom_exam | personal_goal`), `revisionPreference`, `dailySessionCount`, `commitments`, and `chapterIds` coverage while keeping existing plan docs backward-compatible.
-  2. Update `src/modules/planner/scheduler-engine.ts` and `planner-service.ts` to keep deterministic time-budgeting, commitments feasibility checks, completed-task history preservation on reschedule, and route AI plan recommendations cleanly via `AIHarnessManager` (`planner` profile).
-  3. Redesign `/planner` (`src/app/(student)/planner/page.tsx` + modular components) with a 5-step Guided Creation Wizard, tabbed dashboard (`Today & Tasks`, `Weekly Calendar`, `Subject Roadmap`, `Timeline`), Smart Reschedule banner, task CRUD dialog, and `tests/phase-07-planner.test.ts`.
-- **Key Files to Inspect First**: `Context.md`, `docs/REMEDIATION_PLAN.md`, `src/app/(student)/planner/page.tsx`, `src/modules/planner/planner-service.ts`, `src/modules/planner/scheduler-engine.ts`, `src/modules/planner/planner-repository.ts`, `src/lib/validators/planner.ts`.
+  1. Install `@vercel/blob` + serverless-safe binary PDF/DOCX extractors; align embedding env vars (`AI_EMBEDDING_PROVIDER`, `AI_EMBEDDING_MODEL`, `AI_EMBEDDING_API_KEY`, `ATLAS_VECTOR_INDEX_NAME`).
+  2. Implement `VercelBlobStorageAdapter` + authenticated `/api/v1/documents/upload-token` (`@vercel/blob/client`) + local fallback multipart upload route so PDF/DOCX uploads never read binary files via client `file.text()`.
+  3. Implement `extractReadableTextFromBuffer(format, buffer)`, SHA-256 `contentSha256` deduplication, durable `aiJobs` ingestion (`extracting -> chunking -> embedding -> indexing -> ready | failed | retry_scheduled`), real Atlas `$vectorSearch` w/ honest `'keyword'` fallback, multi-doc Q&A citations, and `tests/phase-08-rag-vercel.test.ts`.
+- **Key Files to Inspect First**: `Context.md`, `docs/REMEDIATION_PLAN.md`, `src/lib/storage/adapter.ts`, `src/modules/documents/rag-engine.ts`, `src/modules/documents/document-service.ts`, `src/modules/documents/document-repository.ts`, `src/app/api/v1/documents/route.ts`, `src/app/(student)/documents/page.tsx`.

@@ -61,10 +61,14 @@ export interface DeterministicRoadmapInput {
   startDate: Date;
   targetDate: Date;
   dailyStudyMinutes: number;
+  dailySessionCount?: number;
+  revisionPreference?: 'light' | 'balanced' | 'intensive';
   availableDaysOfWeek: number[];
+  commitments?: Array<{ dateKey: string; blockedMinutes: number; label?: string }>;
   subjects: SubjectRecord[];
   chapters: ChapterRecord[];
   topics: TopicRecord[];
+  chapterIds?: string[];
   proficiencyBySubject?: Record<string, ExplanationDepth>;
   weakTopicIds?: string[];
   dueFlashcardTopicIds?: string[];
@@ -203,6 +207,22 @@ export function prioritizeTopicsDeterministically(params: {
   return ordered;
 }
 
+export function computePerDayNetCapacities(
+  availableDates: Date[],
+  dailyStudyMinutes: number,
+  commitments?: Array<{ dateKey: string; blockedMinutes: number }>,
+): number[] {
+  const blockedMap = new Map<string, number>();
+  for (const c of commitments ?? []) {
+    blockedMap.set(c.dateKey, (blockedMap.get(c.dateKey) ?? 0) + Math.max(0, c.blockedMinutes));
+  }
+  return availableDates.map((date) => {
+    const key = toDateKey(date);
+    const blocked = blockedMap.get(key) ?? 0;
+    return Math.max(0, dailyStudyMinutes - blocked);
+  });
+}
+
 /**
  * Generates a complete deterministic study roadmap with daily date allocation,
  * revision/practice/mock-exam sessions, weekly milestones, and feasibility telemetry.
@@ -216,6 +236,17 @@ export function generateDeterministicRoadmap(
     input.targetDate,
     input.availableDaysOfWeek,
   );
+  const perDayCapacities = computePerDayNetCapacities(
+    availableDates,
+    dailyStudyMinutes,
+    input.commitments,
+  );
+
+  const chapterFilterSet =
+    input.chapterIds && input.chapterIds.length > 0 ? new Set(input.chapterIds) : null;
+  const scopedTopics = chapterFilterSet
+    ? input.topics.filter((t) => chapterFilterSet.has(t.chapterId))
+    : input.topics;
 
   const subjectById = new Map(input.subjects.map((s) => [s.id, s]));
   const chapterById = new Map(input.chapters.map((c) => [c.id, c]));
@@ -224,12 +255,25 @@ export function generateDeterministicRoadmap(
   const completedSet = new Set(input.completedTopicIds ?? []);
 
   const orderedTopics = prioritizeTopicsDeterministically({
-    topics: input.topics,
+    topics: scopedTopics,
     proficiencyBySubject: input.proficiencyBySubject,
     weakTopicIds: input.weakTopicIds,
     dueFlashcardTopicIds: input.dueFlashcardTopicIds,
     aiPriorityTopicCodes: input.aiPriorityTopicCodes,
   });
+
+  const revisionEvery =
+    input.revisionPreference === 'intensive'
+      ? 1
+      : input.revisionPreference === 'light'
+        ? 3
+        : 2;
+  const quizEvery =
+    input.revisionPreference === 'intensive'
+      ? 2
+      : input.revisionPreference === 'light'
+        ? 4
+        : 3;
 
   const unScheduledQueue: Array<Omit<PlannedStudyTaskDraft, 'scheduledDateKey' | 'scheduledDate'>> =
     [];
@@ -297,15 +341,15 @@ export function generateDeterministicRoadmap(
 
     topicsScheduledCount += 1;
 
-    // Every 2 topics, schedule a targeted revision or flashcard active recall session
-    if (topicsScheduledCount % 2 === 0) {
+    // Periodic revision / flashcard active recall cadence according to revisionPreference
+    if (topicsScheduledCount % revisionEvery === 0) {
       unScheduledQueue.push({
         subjectId: topic.subjectId,
         chapterId: topic.chapterId,
         topicId: topic.id,
-        taskType: topicsScheduledCount % 4 === 0 ? 'flashcard_review' : 'revision',
+        taskType: topicsScheduledCount % (revisionEvery * 2) === 0 ? 'flashcard_review' : 'revision',
         title:
-          topicsScheduledCount % 4 === 0
+          topicsScheduledCount % (revisionEvery * 2) === 0
             ? `Active Recall Flashcards: ${chapter?.title ?? topic.title}`
             : `Concept Consolidation Revision: ${chapter?.title ?? topic.title}`,
         description: `Consolidate key definitions, formulas, and common pitfalls covered in ${subject?.name ?? 'Subject'}.`,
@@ -316,8 +360,8 @@ export function generateDeterministicRoadmap(
       });
     }
 
-    // Every 3 topics, schedule a practice quiz session
-    if (topicsScheduledCount % 3 === 0) {
+    // Periodic practice quiz checkpoint cadence
+    if (topicsScheduledCount % quizEvery === 0) {
       unScheduledQueue.push({
         subjectId: topic.subjectId,
         chapterId: topic.chapterId,
@@ -372,18 +416,18 @@ export function generateDeterministicRoadmap(
     isManuallyEdited: false,
   });
 
-  // 4. Deterministic Date Allocation across available study dates
+  // 4. Deterministic Date Allocation across available study dates & net per-day capacities
   const allocatedTasks = allocateTasksAcrossStudyDates(
     unScheduledQueue,
     availableDates,
-    dailyStudyMinutes,
+    perDayCapacities,
   );
 
   // 5. Build Weekly Milestones (FR-PLAN-004)
   const weeklyMilestones = buildWeeklyMilestones(allocatedTasks, subjectById);
 
   // 6. Compute Feasibility & Honest Weighting Report (FR-PLAN-011)
-  const totalAvailableMinutes = availableDates.length * dailyStudyMinutes;
+  const totalAvailableMinutes = perDayCapacities.reduce((sum, cap) => sum + cap, 0);
   const totalPlannedMinutes = allocatedTasks.reduce((sum, t) => sum + t.durationMinutes, 0);
   const utilizationPercent =
     totalAvailableMinutes > 0
@@ -407,7 +451,7 @@ export function generateDeterministicRoadmap(
         : 'Official examination weightings are only applied where curriculum metadata is verified (FR-PLAN-011); unverified topics are ordered by prerequisites, difficulty, and your verified performance.',
     warningMessage: isFeasible
       ? undefined
-      : `Planned workload (${totalPlannedMinutes} mins) exceeds available study capacity (${totalAvailableMinutes} mins across ${availableDates.length} study days). Increase daily study minutes or extend your target date for a lighter daily load.`,
+      : `Planned workload (${totalPlannedMinutes} mins) exceeds net available study capacity (${totalAvailableMinutes} mins across ${availableDates.length} study days). Increase daily study minutes or extend your target date for a lighter daily load.`,
   };
 
   return {
@@ -418,14 +462,14 @@ export function generateDeterministicRoadmap(
 }
 
 /**
- * Allocates ordered tasks across `availableDates` without exceeding `dailyStudyMinutes` per day
- * while capacities permit. If tasks exceed total available capacity, overflow tasks are distributed
- * across the final study days so no syllabus topic is silently dropped.
+ * Allocates ordered tasks across `availableDates` respecting per-day net capacities
+ * (`dailyStudyMinutes - blockedCommitmentMinutes`). If tasks exceed total available capacity,
+ * overflow tasks are placed on the final study day so no syllabus topic is silently dropped.
  */
 function allocateTasksAcrossStudyDates(
   queue: Array<Omit<PlannedStudyTaskDraft, 'scheduledDateKey' | 'scheduledDate'>>,
   availableDates: Date[],
-  dailyStudyMinutes: number,
+  perDayCapacities: number[],
 ): PlannedStudyTaskDraft[] {
   const usedMinutesByDayIndex = new Array<number>(availableDates.length).fill(0);
   const allocated: PlannedStudyTaskDraft[] = [];
@@ -447,11 +491,12 @@ function allocateTasksAcrossStudyDates(
       continue;
     }
 
-    // Advance day pointer if adding this task exceeds dailyStudyMinutes (unless day is currently empty)
     while (
       currentDayIdx < availableDates.length - 1 &&
-      (usedMinutesByDayIndex[currentDayIdx] ?? 0) > 0 &&
-      (usedMinutesByDayIndex[currentDayIdx] ?? 0) + item.durationMinutes > dailyStudyMinutes
+      ((perDayCapacities[currentDayIdx] ?? 0) === 0 ||
+        ((usedMinutesByDayIndex[currentDayIdx] ?? 0) > 0 &&
+          (usedMinutesByDayIndex[currentDayIdx] ?? 0) + item.durationMinutes >
+            (perDayCapacities[currentDayIdx] ?? 0)))
     ) {
       currentDayIdx += 1;
     }
@@ -556,6 +601,7 @@ export function rescheduleRemainingTasksDeterministically<
   targetDate: Date;
   dailyStudyMinutes: number;
   availableDaysOfWeek: number[];
+  commitments?: Array<{ dateKey: string; blockedMinutes: number }>;
   weakTopicIds?: string[];
 }): Array<{
   id: string;
@@ -572,6 +618,11 @@ export function rescheduleRemainingTasksDeterministically<
   );
   const weakSet = new Set(params.weakTopicIds ?? []);
   const dailyCap = Math.max(15, params.dailyStudyMinutes);
+  const perDayCapacities = computePerDayNetCapacities(
+    availableDates,
+    dailyCap,
+    params.commitments,
+  );
 
   // Tasks that are not completed get redistributed starting from referenceDate
   const toReschedule = params.tasks
@@ -593,8 +644,10 @@ export function rescheduleRemainingTasksDeterministically<
   return toReschedule.map((task) => {
     while (
       dayIdx < availableDates.length - 1 &&
-      (usedMinutesByDayIndex[dayIdx] ?? 0) > 0 &&
-      (usedMinutesByDayIndex[dayIdx] ?? 0) + task.durationMinutes > dailyCap
+      ((perDayCapacities[dayIdx] ?? 0) === 0 ||
+        ((usedMinutesByDayIndex[dayIdx] ?? 0) > 0 &&
+          (usedMinutesByDayIndex[dayIdx] ?? 0) + task.durationMinutes >
+            (perDayCapacities[dayIdx] ?? 0)))
     ) {
       dayIdx += 1;
     }

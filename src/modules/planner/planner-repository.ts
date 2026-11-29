@@ -16,16 +16,30 @@ import type {
 } from '../../types/domain.ts';
 import type { WeeklyMilestoneItem } from './scheduler-engine.ts';
 
+export type StudyPlanGoalType = 'standard_exam' | 'custom_exam' | 'personal_goal';
+export type StudyRevisionPreference = 'light' | 'balanced' | 'intensive';
+
+export interface StudyPlanCommitment {
+  dateKey: string;
+  blockedMinutes: number;
+  label?: string;
+}
+
 export interface StudyPlanRecord {
   id: string;
   userId: string;
   title: string;
+  goalType?: StudyPlanGoalType;
   targetExaminationId?: string;
   targetDate: Date;
   startDate: Date;
   subjectIds: string[];
+  chapterIds?: string[];
   dailyStudyMinutes: number;
+  dailySessionCount?: number;
+  revisionPreference?: StudyRevisionPreference;
   availableDaysOfWeek: number[];
+  commitments?: StudyPlanCommitment[];
   proficiencyBySubject: Record<string, ExplanationDepth>;
   weeklyMilestones: WeeklyMilestoneItem[];
   aiSummary?: string;
@@ -119,19 +133,33 @@ function mapDocToPlan(doc: Record<string, unknown>): StudyPlanRecord {
   const rawMilestones = Array.isArray(doc.weeklyMilestones)
     ? (doc.weeklyMilestones as WeeklyMilestoneItem[])
     : [];
+  const rawCommitments = Array.isArray(doc.commitments)
+    ? (doc.commitments as StudyPlanCommitment[])
+    : undefined;
 
   return {
     id: String(doc._id),
     userId: String(doc.userId ?? ''),
     title: String(doc.title ?? ''),
+    goalType: (doc.goalType as StudyPlanGoalType | undefined) ?? 'standard_exam',
     targetExaminationId: doc.targetExaminationId ? String(doc.targetExaminationId) : undefined,
     targetDate: doc.targetDate ? new Date(String(doc.targetDate)) : new Date(),
     startDate: doc.startDate ? new Date(String(doc.startDate)) : new Date(),
     subjectIds: Array.isArray(doc.subjectIds) ? doc.subjectIds.map(String) : [],
+    chapterIds: Array.isArray(doc.chapterIds) ? doc.chapterIds.map(String) : undefined,
     dailyStudyMinutes: Number(doc.dailyStudyMinutes ?? 120),
+    dailySessionCount:
+      typeof doc.dailySessionCount === 'number' ? Number(doc.dailySessionCount) : undefined,
+    revisionPreference:
+      (doc.revisionPreference as StudyRevisionPreference | undefined) ?? 'balanced',
     availableDaysOfWeek: Array.isArray(doc.availableDaysOfWeek)
       ? doc.availableDaysOfWeek.map(Number)
       : [0, 1, 2, 3, 4, 5, 6],
+    commitments: rawCommitments?.map((c) => ({
+      dateKey: String(c.dateKey ?? ''),
+      blockedMinutes: Number(c.blockedMinutes ?? 0),
+      label: c.label ? String(c.label) : undefined,
+    })),
     proficiencyBySubject: { ...rawProficiency },
     weeklyMilestones: rawMilestones.map((m) => ({
       weekNumber: Number(m.weekNumber ?? 1),
@@ -202,14 +230,21 @@ export class MongooseStudyPlanRepository implements StudyPlanRepository {
     const created = await Model.create({
       userId: new mongoose.Types.ObjectId(data.userId),
       title: data.title,
+      goalType: data.goalType ?? 'standard_exam',
       targetExaminationId: toValidObjectIdOrUndefined(data.targetExaminationId),
       targetDate: data.targetDate,
       startDate: data.startDate,
       subjectIds: data.subjectIds
         .map((id) => toValidObjectIdOrUndefined(id))
         .filter((id): id is Types.ObjectId => Boolean(id)),
+      chapterIds: (data.chapterIds ?? [])
+        .map((id) => toValidObjectIdOrUndefined(id))
+        .filter((id): id is Types.ObjectId => Boolean(id)),
       dailyStudyMinutes: data.dailyStudyMinutes,
+      dailySessionCount: data.dailySessionCount,
+      revisionPreference: data.revisionPreference ?? 'balanced',
       availableDaysOfWeek: data.availableDaysOfWeek,
+      commitments: data.commitments,
       proficiencyBySubject: data.proficiencyBySubject,
       weeklyMilestones: data.weeklyMilestones,
       aiSummary: data.aiSummary,
@@ -237,6 +272,11 @@ export class MongooseStudyPlanRepository implements StudyPlanRepository {
       updateDoc.subjectIds = patch.subjectIds
         .map((sid) => toValidObjectIdOrUndefined(sid))
         .filter((sid): sid is Types.ObjectId => Boolean(sid));
+    }
+    if (patch.chapterIds !== undefined) {
+      updateDoc.chapterIds = patch.chapterIds
+        .map((cid) => toValidObjectIdOrUndefined(cid))
+        .filter((cid): cid is Types.ObjectId => Boolean(cid));
     }
 
     const updated = await Model.findOneAndUpdate(

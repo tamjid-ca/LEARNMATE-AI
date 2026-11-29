@@ -60,6 +60,7 @@ import {
 } from './planner-repository.ts';
 import {
   buildWeeklyMilestones,
+  computePerDayNetCapacities,
   enumerateAvailableStudyDates,
   generateDeterministicRoadmap,
   normalizeToUtcMidnight,
@@ -267,14 +268,23 @@ function computeFeasibilityForTasks(params: {
     params.plan.targetDate,
     params.plan.availableDaysOfWeek,
   );
-  const totalAvailableMinutes = availableDates.length * params.plan.dailyStudyMinutes;
+  const perDayCaps = computePerDayNetCapacities(
+    availableDates,
+    params.plan.dailyStudyMinutes,
+    params.plan.commitments,
+  );
+  const totalAvailableMinutes = perDayCaps.reduce((sum, c) => sum + c, 0);
+  const scopedTopics =
+    params.plan.chapterIds && params.plan.chapterIds.length > 0
+      ? params.topics.filter((t) => params.plan.chapterIds!.includes(t.chapterId))
+      : params.topics;
   const pendingOrAllMinutes = params.tasks.reduce((sum, t) => sum + t.durationMinutes, 0);
   const utilizationPercent =
     totalAvailableMinutes > 0
       ? Math.round((pendingOrAllMinutes / totalAvailableMinutes) * 100)
       : 100;
-  const verifiedWeightTopicCount = params.topics.filter((t) => t.syllabusWeightVerified).length;
-  const unverifiedWeightTopicCount = params.topics.length - verifiedWeightTopicCount;
+  const verifiedWeightTopicCount = scopedTopics.filter((t) => t.syllabusWeightVerified).length;
+  const unverifiedWeightTopicCount = scopedTopics.length - verifiedWeightTopicCount;
   const isFeasible = pendingOrAllMinutes <= totalAvailableMinutes;
 
   return {
@@ -289,7 +299,7 @@ function computeFeasibilityForTasks(params: {
       'Official examination weightings are only applied where curriculum metadata is verified (FR-PLAN-011); unverified topics are ordered by prerequisites, difficulty, and your verified performance.',
     warningMessage: isFeasible
       ? undefined
-      : `Planned workload (${pendingOrAllMinutes} mins) exceeds available study capacity (${totalAvailableMinutes} mins across ${availableDates.length} study days). Increase daily study minutes or extend your target date.`,
+      : `Planned workload (${pendingOrAllMinutes} mins) exceeds net available study capacity (${totalAvailableMinutes} mins across ${availableDates.length} study days). Increase daily study minutes or extend your target date.`,
   };
 }
 
@@ -462,25 +472,42 @@ export async function createStudyPlanForStudent(
     startDate,
     targetDate,
     dailyStudyMinutes: input.dailyStudyMinutes,
+    dailySessionCount: input.dailySessionCount,
+    revisionPreference: input.revisionPreference,
     availableDaysOfWeek: input.availableDaysOfWeek,
+    commitments: input.commitments,
     subjects: syllabus.subjects,
     chapters: syllabus.chapters,
     topics: syllabus.topics,
+    chapterIds: input.chapterIds,
     proficiencyBySubject: input.proficiencyBySubject,
     weakTopicIds: adaptiveSignals.weakTopicIds,
     dueFlashcardTopicIds: adaptiveSignals.dueFlashcardTopicIds,
     aiPriorityTopicCodes,
   });
 
+  if (input.enforceCapacityFeasibility && !roadmap.feasibility.isFeasible) {
+    throw AppError.validation(
+      roadmap.feasibility.warningMessage ||
+        'Planned study workload exceeds net available study capacity.',
+      roadmap.feasibility,
+    );
+  }
+
   const createdPlan = await plannerRepo.createPlan({
     userId: authed.userId,
     title: input.title,
+    goalType: input.goalType,
     targetExaminationId: input.targetExaminationId,
     targetDate,
     startDate,
     subjectIds: syllabus.subjects.map((s) => s.id),
+    chapterIds: input.chapterIds,
     dailyStudyMinutes: input.dailyStudyMinutes,
+    dailySessionCount: input.dailySessionCount,
+    revisionPreference: input.revisionPreference,
     availableDaysOfWeek: Array.from(new Set(input.availableDaysOfWeek)).sort((a, b) => a - b),
+    commitments: input.commitments,
     proficiencyBySubject: input.proficiencyBySubject,
     weeklyMilestones: roadmap.weeklyMilestones,
     aiSummary,
@@ -535,6 +562,11 @@ export async function updateOrRecalculateStudyPlanForStudent(
     ? Array.from(new Set(input.availableDaysOfWeek)).sort((a, b) => a - b)
     : existingPlan.availableDaysOfWeek;
   const updatedSubjectIds = input.subjectIds ?? existingPlan.subjectIds;
+  const updatedChapterIds = input.chapterIds ?? existingPlan.chapterIds;
+  const updatedDailySessions = input.dailySessionCount ?? existingPlan.dailySessionCount;
+  const updatedRevisionPref = input.revisionPreference ?? existingPlan.revisionPreference;
+  const updatedCommitments = input.commitments ?? existingPlan.commitments;
+  const updatedGoalType = input.goalType ?? existingPlan.goalType;
   const updatedProficiency = input.proficiencyBySubject ?? existingPlan.proficiencyBySubject;
 
   if (input.targetExaminationId) {
@@ -564,6 +596,7 @@ export async function updateOrRecalculateStudyPlanForStudent(
       targetDate: effectiveTarget,
       dailyStudyMinutes: updatedDailyMinutes,
       availableDaysOfWeek: updatedAvailableDays,
+      commitments: updatedCommitments,
       weakTopicIds: adaptiveSignals.weakTopicIds,
     });
 
@@ -584,9 +617,13 @@ export async function updateOrRecalculateStudyPlanForStudent(
 
     await plannerRepo.updatePlan(existingPlan.id, authed.userId, {
       title: input.title ?? existingPlan.title,
+      goalType: updatedGoalType,
       targetDate: effectiveTarget,
       dailyStudyMinutes: updatedDailyMinutes,
+      dailySessionCount: updatedDailySessions,
+      revisionPreference: updatedRevisionPref,
       availableDaysOfWeek: updatedAvailableDays,
+      commitments: updatedCommitments,
       weeklyMilestones: milestones,
       completionPercent,
       status: input.status ?? existingPlan.status,
@@ -601,6 +638,9 @@ export async function updateOrRecalculateStudyPlanForStudent(
     input.dailyStudyMinutes !== undefined ||
     input.availableDaysOfWeek !== undefined ||
     input.subjectIds !== undefined ||
+    input.chapterIds !== undefined ||
+    input.commitments !== undefined ||
+    input.revisionPreference !== undefined ||
     input.proficiencyBySubject !== undefined;
 
   if (scheduleAffectingChange) {
@@ -617,21 +657,33 @@ export async function updateOrRecalculateStudyPlanForStudent(
     const effectiveTarget =
       updatedTargetDate.getTime() >= recalcStart.getTime() ? updatedTargetDate : recalcStart;
 
-    await plannerRepo.deleteNonCompletedTasksByPlan(existingPlan.id, authed.userId);
-
     const roadmap = generateDeterministicRoadmap({
       startDate: recalcStart,
       targetDate: effectiveTarget,
       dailyStudyMinutes: updatedDailyMinutes,
+      dailySessionCount: updatedDailySessions,
+      revisionPreference: updatedRevisionPref,
       availableDaysOfWeek: updatedAvailableDays,
+      commitments: updatedCommitments,
       subjects: syllabus.subjects,
       chapters: syllabus.chapters,
       topics: syllabus.topics,
+      chapterIds: updatedChapterIds,
       proficiencyBySubject: updatedProficiency,
       weakTopicIds: adaptiveSignals.weakTopicIds,
       dueFlashcardTopicIds: adaptiveSignals.dueFlashcardTopicIds,
       completedTopicIds,
     });
+
+    if (input.enforceCapacityFeasibility && !roadmap.feasibility.isFeasible) {
+      throw AppError.validation(
+        roadmap.feasibility.warningMessage ||
+          'Recalculated workload exceeds net available study capacity.',
+        roadmap.feasibility,
+      );
+    }
+
+    await plannerRepo.deleteNonCompletedTasksByPlan(existingPlan.id, authed.userId);
 
     await plannerRepo.createTasksBulk(
       roadmap.tasks.map((draft) => ({
@@ -647,11 +699,16 @@ export async function updateOrRecalculateStudyPlanForStudent(
 
     await plannerRepo.updatePlan(existingPlan.id, authed.userId, {
       title: input.title ?? existingPlan.title,
+      goalType: updatedGoalType,
       targetExaminationId: input.targetExaminationId ?? existingPlan.targetExaminationId,
       targetDate: effectiveTarget,
       subjectIds: syllabus.subjects.map((s) => s.id),
+      chapterIds: updatedChapterIds,
       dailyStudyMinutes: updatedDailyMinutes,
+      dailySessionCount: updatedDailySessions,
+      revisionPreference: updatedRevisionPref,
       availableDaysOfWeek: updatedAvailableDays,
+      commitments: updatedCommitments,
       proficiencyBySubject: updatedProficiency,
       weeklyMilestones: milestones,
       completionPercent,
