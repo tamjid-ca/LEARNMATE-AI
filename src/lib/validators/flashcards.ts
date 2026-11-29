@@ -37,6 +37,7 @@ export const createFlashcardDeckSchema = z
     mode: z.literal('manual').default('manual'),
     title: z.string().trim().min(2).max(180),
     description: z.string().trim().max(600).optional(),
+    collectionName: z.string().trim().max(80).optional(),
     subjectId: z.string().trim().min(2).max(64).optional(),
     chapterId: z.string().trim().min(2).max(64).optional(),
     topicId: z.string().trim().min(2).max(64).optional(),
@@ -51,6 +52,7 @@ export const generateFlashcardsSchema = z
     mode: z.literal('ai').default('ai'),
     deckId: z.string().trim().min(2).max(64).optional(),
     title: z.string().trim().min(2).max(180).optional(),
+    collectionName: z.string().trim().max(80).optional(),
     subjectId: z.string().trim().min(2).max(64).optional(),
     chapterId: z.string().trim().min(2).max(64).optional(),
     topicId: z.string().trim().min(2).max(64).optional(),
@@ -76,6 +78,30 @@ export const generateFlashcardsSchema = z
         'At least one flashcard generation source (topicId, chapterId, subjectId, generatedContentId, uploadedMaterialId, or customInstructions) is required',
     },
   );
+
+export const updateFlashcardDeckSchema = z
+  .object({
+    title: z.string().trim().min(2).max(180).optional(),
+    description: z.string().trim().max(600).optional(),
+    collectionName: z.string().trim().max(80).optional(),
+    isArchived: z.boolean().optional(),
+    subjectId: z.string().trim().min(2).max(64).optional(),
+    chapterId: z.string().trim().min(2).max(64).optional(),
+    topicId: z.string().trim().min(2).max(64).optional(),
+    language: z.enum(LANGUAGES).optional(),
+  })
+  .strict()
+  .refine((data) => Object.keys(data).length > 0, {
+    message: 'At least one deck field must be provided for update',
+  });
+
+export const duplicateFlashcardDeckSchema = z
+  .object({
+    title: z.string().trim().min(2).max(180).optional(),
+    collectionName: z.string().trim().max(80).optional(),
+    resetProgress: z.boolean().default(true),
+  })
+  .strict();
 
 export const createFlashcardItemSchema = z
   .object({

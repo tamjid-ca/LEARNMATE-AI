@@ -5,7 +5,9 @@ import {
   addCardToDeckForStudent,
   deleteDeckForStudent,
   deleteFlashcardForStudent,
+  duplicateDeckForStudent,
   getDeckDetailForStudent,
+  updateDeckForStudent,
   updateFlashcardForStudent,
 } from '@/modules/flashcards/flashcard-service';
 
@@ -33,7 +35,26 @@ export async function POST(
   try {
     const actor = resolveActorFromHeaders(request.headers);
     const { id: deckId } = await context.params;
-    const body = (await request.json()) as Record<string, unknown>;
+    const url = new URL(request.url);
+    let body: Record<string, unknown> = {};
+    try {
+      const rawText = await request.text();
+      if (rawText.trim().length > 0) {
+        body = JSON.parse(rawText) as Record<string, unknown>;
+      }
+    } catch {
+      body = {};
+    }
+
+    const isDuplicate =
+      url.searchParams.get('action') === 'duplicate' || body.action === 'duplicate';
+
+    if (isDuplicate) {
+      const { action: _action, ...rest } = body;
+      const data = await duplicateDeckForStudent(actor, deckId, rest);
+      return NextResponse.json(okEnvelope(data), { status: 201 });
+    }
+
     const data = await addCardToDeckForStudent(actor, {
       ...body,
       deckId,
@@ -51,9 +72,20 @@ export async function PATCH(
 ) {
   try {
     const actor = resolveActorFromHeaders(request.headers);
-    const { id: cardId } = await context.params;
-    const body = await request.json();
-    const data = await updateFlashcardForStudent(actor, cardId, body);
+    const { id } = await context.params;
+    const url = new URL(request.url);
+    const body = (await request.json()) as Record<string, unknown>;
+
+    const isDeckUpdate =
+      url.searchParams.get('type') === 'deck' || body.targetType === 'deck';
+
+    if (isDeckUpdate) {
+      const { targetType: _targetType, ...rest } = body;
+      const data = await updateDeckForStudent(actor, id, rest);
+      return NextResponse.json(okEnvelope(data), { status: 200 });
+    }
+
+    const data = await updateFlashcardForStudent(actor, id, body);
     return NextResponse.json(okEnvelope(data), { status: 200 });
   } catch (err) {
     const { statusCode, body } = errorEnvelope(err);

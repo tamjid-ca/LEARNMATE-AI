@@ -4,7 +4,7 @@ import * as React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, Loader2, LogIn } from 'lucide-react';
-import { useUIPreferences } from '@/components/providers/app-providers';
+import { useAuthSession, useUIPreferences } from '@/components/providers/app-providers';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -20,6 +20,7 @@ import { Input } from '@/components/ui/input';
 export default function LoginPage() {
   const router = useRouter();
   const { language, setLanguage } = useUIPreferences();
+  const { setSessionUser } = useAuthSession();
   const [email, setEmail] = React.useState('');
   const [password, setPassword] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
@@ -43,6 +44,9 @@ export default function LoginPage() {
       }
 
       const user = payload.data?.user;
+      if (user) {
+        setSessionUser(user);
+      }
       if (user?.preferredLanguage === 'en' || user?.preferredLanguage === 'bn') {
         setLanguage(user.preferredLanguage);
       }
@@ -65,7 +69,7 @@ export default function LoginPage() {
       <CardHeader className="space-y-2">
         <div className="flex items-center justify-between">
           <Badge variant="accent">
-            {language === 'bn' ? 'নিরাপদ সাইন ইন' : 'Student & Admin Sign In'}
+            {language === 'bn' ? 'নিরাপদ সাইন ইন' : 'Secure Sign In'}
           </Badge>
         </div>
         <CardTitle className="text-xl">

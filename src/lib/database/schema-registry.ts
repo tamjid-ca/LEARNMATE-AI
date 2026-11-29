@@ -527,6 +527,8 @@ export const SCHEMA_REGISTRY: Record<CollectionName, CollectionBlueprint> = {
       userId: { type: 'ObjectId', required: true, ref: 'users' },
       title: { type: 'String', required: true },
       description: { type: 'String' },
+      collectionName: { type: 'String' },
+      isArchived: { type: 'Boolean', defaultValue: false },
       subjectId: { type: 'ObjectId', ref: 'subjects' },
       chapterId: { type: 'ObjectId', ref: 'chapters' },
       topicId: { type: 'ObjectId', ref: 'topics' },
@@ -536,6 +538,7 @@ export const SCHEMA_REGISTRY: Record<CollectionName, CollectionBlueprint> = {
     },
     indexes: [
       { fields: { userId: 1, updatedAt: -1 }, description: 'User flashcard deck listing' },
+      { fields: { userId: 1, collectionName: 1, updatedAt: -1 }, description: 'User deck collection filtering' },
       { fields: { userId: 1, subjectId: 1, topicId: 1 }, description: 'Topic/subject deck filtering' },
     ],
   },

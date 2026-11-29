@@ -4,38 +4,60 @@ import * as React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
+  BookOpen,
   ChevronLeft,
   ChevronRight,
+  ChevronsUpDown,
   GraduationCap,
+  LogIn,
+  LogOut,
   Menu,
   Search,
-  ShieldCheck,
+  Settings,
   X,
 } from 'lucide-react';
-import { cn } from '@/lib/utils';
-import { ADMIN_NAV_ITEMS, STUDENT_NAV_ITEMS, type NavItemConfig } from '@/config/navigation';
-import { useUIPreferences } from '@/components/providers/app-providers';
-import { Button } from '@/components/ui/button';
+import { HeaderNotificationBell } from '@/components/notifications/header-notification-bell';
+import { useAuthSession, useUIPreferences } from '@/components/providers/app-providers';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Tooltip } from '@/components/ui/tooltip';
+import { STUDENT_NAV_ITEMS, type NavItemConfig } from '@/config/navigation';
+import { cn } from '@/lib/utils';
 import { NavIcon } from './nav-icon';
 import { ThemeLanguageControls } from './theme-language-controls';
-import { HeaderNotificationBell } from '@/components/notifications/header-notification-bell';
+
+function getInitials(nameOrEmail?: string): string {
+  if (!nameOrEmail) return 'LM';
+  const parts = nameOrEmail.trim().split(/\s+/);
+  if (parts.length >= 2) {
+    return `${parts[0]![0] ?? ''}${parts[1]![0] ?? ''}`.toUpperCase();
+  }
+  return nameOrEmail.slice(0, 2).toUpperCase();
+}
 
 export function AppShell({
-  mode,
+  mode: _mode = 'student',
   children,
 }: {
-  mode: 'student' | 'admin';
+  mode?: 'student' | 'admin';
   children: React.ReactNode;
 }) {
   const pathname = usePathname() || '/dashboard';
   const { language, sidebarCollapsed, toggleSidebar } = useUIPreferences();
+  const { user, authLoading, signOut } = useAuthSession();
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [filterQuery, setFilterQuery] = React.useState('');
 
-  const items: readonly NavItemConfig[] = mode === 'admin' ? ADMIN_NAV_ITEMS : STUDENT_NAV_ITEMS;
+  const items: readonly NavItemConfig[] = STUDENT_NAV_ITEMS;
 
   const filteredItems = React.useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
@@ -54,13 +76,13 @@ export function AppShell({
 
   const renderNavLinks = (collapsed: boolean) => (
     <nav
-      aria-label={mode === 'admin' ? 'Administrator navigation' : 'Student navigation'}
+      aria-label="Workspace navigation"
       className="flex-1 space-y-1 overflow-y-auto px-3 py-3"
     >
       {filteredItems.map((item) => {
         const isActive =
           pathname === item.href ||
-          (item.href !== '/admin' && item.href !== '/dashboard' && pathname.startsWith(`${item.href}/`));
+          (item.href !== '/dashboard' && pathname.startsWith(`${item.href}/`));
         const label = language === 'bn' ? item.labelBn : item.labelEn;
 
         const linkNode = (
@@ -103,9 +125,116 @@ export function AppShell({
     </nav>
   );
 
+  const renderSidebarProfileFooter = (collapsed: boolean) => {
+    if (authLoading) {
+      return (
+        <div className="shrink-0 border-t border-[var(--border)] p-3">
+          <div className="h-10 animate-pulse rounded-lg bg-[var(--muted)]/60" />
+        </div>
+      );
+    }
+
+    if (!user) {
+      return (
+        <div className="shrink-0 border-t border-[var(--border)] p-3">
+          <Link
+            href="/login"
+            className={cn(
+              'flex items-center gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--secondary)]/60 px-3 py-2 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--secondary)]',
+              collapsed && 'justify-center px-2',
+            )}
+          >
+            <LogIn className="size-4 shrink-0 text-[var(--primary)]" />
+            {!collapsed ? <span>{language === 'bn' ? 'সাইন ইন করুন' : 'Sign In'}</span> : null}
+          </Link>
+        </div>
+      );
+    }
+
+    const displayName = user.fullName || user.email;
+    const initials = getInitials(displayName);
+
+    const triggerButton = (
+      <button
+        type="button"
+        aria-label="Open profile menu"
+        className={cn(
+          'flex w-full items-center gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--secondary)]/40 px-2.5 py-2 text-left transition-colors hover:bg-[var(--secondary)]',
+          collapsed && 'justify-center px-2',
+        )}
+      >
+        <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--primary)] text-xs font-bold text-[var(--primary-foreground)]">
+          {initials}
+        </div>
+        {!collapsed ? (
+          <>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-xs font-semibold text-[var(--foreground)]">
+                {displayName}
+              </div>
+              <div className="truncate text-[11px] text-[var(--muted-foreground)]">
+                {user.email}
+              </div>
+            </div>
+            <ChevronsUpDown className="size-4 shrink-0 text-[var(--muted-foreground)]" />
+          </>
+        ) : null}
+      </button>
+    );
+
+    return (
+      <div className="shrink-0 border-t border-[var(--border)] p-3">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            {collapsed ? (
+              <Tooltip label={displayName} className="w-full">
+                {triggerButton}
+              </Tooltip>
+            ) : (
+              triggerButton
+            )}
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="top" align="start" className="w-60">
+            <DropdownMenuLabel className="font-normal">
+              <div className="flex flex-col space-y-0.5">
+                <span className="truncate text-xs font-semibold">{displayName}</span>
+                <span className="truncate text-[11px] text-[var(--muted-foreground)]">
+                  {user.email}
+                </span>
+              </div>
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem asChild>
+              <Link href="/settings" className="flex cursor-pointer items-center gap-2">
+                <Settings className="size-4" />
+                <span>{language === 'bn' ? 'প্রোফাইল ও সেটিংস' : 'Profile & Preferences'}</span>
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link href="/settings/education" className="flex cursor-pointer items-center gap-2">
+                <BookOpen className="size-4" />
+                <span>
+                  {language === 'bn' ? 'শিক্ষা ব্যবস্থা ও লেবেল' : 'Education System & Labels'}
+                </span>
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onClick={() => void signOut()}
+              className="cursor-pointer text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400"
+            >
+              <LogOut className="size-4" />
+              <span>{language === 'bn' ? 'সাইন আউট' : 'Sign Out'}</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    );
+  };
+
   return (
     <div className="flex min-h-screen bg-[var(--background)] text-[var(--foreground)]">
-      {/* Desktop Collapsible Sidebar */}
+      {/* Desktop Collapsible Sticky Sidebar */}
       <aside
         className={cn(
           'hidden border-r border-[var(--border)] bg-[var(--card)] transition-all duration-200 md:sticky md:top-0 md:flex md:h-screen md:shrink-0 md:flex-col md:overflow-hidden',
@@ -121,13 +250,7 @@ export function AppShell({
               <div className="flex flex-col">
                 <span className="text-sm font-bold leading-none">LearnMate AI</span>
                 <span className="mt-1 text-[11px] font-medium text-[var(--muted-foreground)]">
-                  {mode === 'admin'
-                    ? language === 'bn'
-                      ? 'অ্যাডমিন প্যানেল'
-                      : 'Admin Console'
-                    : language === 'bn'
-                      ? 'শিক্ষার্থী ওয়ার্কস্পেস'
-                      : 'Student Workspace'}
+                  {language === 'bn' ? 'ব্যক্তিগত ওয়ার্কস্পেস' : 'Study Workspace'}
                 </span>
               </div>
             ) : null}
@@ -164,29 +287,7 @@ export function AppShell({
         ) : null}
 
         {renderNavLinks(sidebarCollapsed)}
-
-        <div className="shrink-0 border-t border-[var(--border)] p-3">
-          <Link
-            href={mode === 'admin' ? '/dashboard' : '/admin'}
-            className={cn(
-              'flex items-center gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--secondary)]/60 px-3 py-2 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--secondary)]',
-              sidebarCollapsed && 'justify-center px-2',
-            )}
-          >
-            <ShieldCheck className="size-4 shrink-0 text-[var(--primary)]" />
-            {!sidebarCollapsed ? (
-              <span>
-                {mode === 'admin'
-                  ? language === 'bn'
-                    ? 'শিক্ষার্থী ভিউতে যান'
-                    : 'Switch to Student View'
-                  : language === 'bn'
-                    ? 'অ্যাডমিন কনসোল'
-                    : 'Admin Console'}
-              </span>
-            ) : null}
-          </Link>
-        </div>
+        {renderSidebarProfileFooter(sidebarCollapsed)}
       </aside>
 
       {/* Mobile Slide-Over Drawer */}
@@ -214,6 +315,7 @@ export function AppShell({
               </Button>
             </div>
             {renderNavLinks(false)}
+            {renderSidebarProfileFooter(false)}
           </div>
         </div>
       ) : null}
@@ -233,14 +335,9 @@ export function AppShell({
             </Button>
 
             <div className="flex items-center gap-2">
-              <Badge variant={mode === 'admin' ? 'default' : 'accent'}>
-                {mode === 'admin'
-                  ? language === 'bn'
-                    ? 'অ্যাডমিন'
-                    : 'Administrator'
-                  : language === 'bn'
-                    ? 'এইচএসসি ২০২৭ · বিজ্ঞান'
-                    : 'HSC 2027 · Science'}
+              <Badge variant="accent">
+                {user?.targetExam ||
+                  (language === 'bn' ? 'ব্যক্তিগত স্টাডি ওয়ার্কস্পেস' : 'Personal Study Workspace')}
               </Badge>
               <span className="hidden text-xs text-[var(--muted-foreground)] sm:inline">
                 {language === 'bn'
@@ -251,15 +348,17 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-3">
-            {mode === 'student' ? (
+            {user ? (
               <HeaderNotificationBell label={language === 'bn' ? 'বিজ্ঞপ্তি' : 'Notifications'} />
             ) : null}
             <ThemeLanguageControls />
-            <Link href="/login" className="hidden sm:inline-flex">
-              <Button variant="secondary" size="sm">
-                {language === 'bn' ? 'সাইন ইন' : 'Sign In'}
-              </Button>
-            </Link>
+            {!authLoading && !user ? (
+              <Link href="/login" className="hidden sm:inline-flex">
+                <Button variant="secondary" size="sm">
+                  {language === 'bn' ? 'সাইন ইন' : 'Sign In'}
+                </Button>
+              </Link>
+            ) : null}
           </div>
         </header>
 

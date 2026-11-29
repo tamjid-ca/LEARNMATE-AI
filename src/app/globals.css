@@ -98,3 +98,49 @@
     min-height: 100vh;
   }
 }
+
+/* 3D Flashcard Flip Stage (respects prefers-reduced-motion) */
+.flashcard-scene {
+  perspective: 1200px;
+}
+
+.flashcard-card {
+  position: relative;
+  width: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.flashcard-card.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.flashcard-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flashcard-face-back {
+  transform: rotateY(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flashcard-card {
+    transition: none;
+    transform: none !important;
+  }
+
+  .flashcard-face {
+    transition: opacity 0.12s ease;
+  }
+
+  .flashcard-card:not(.is-flipped) .flashcard-face-back,
+  .flashcard-card.is-flipped .flashcard-face-front {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .flashcard-face-back {
+    transform: none;
+  }
+}

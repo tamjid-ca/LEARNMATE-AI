@@ -19,6 +19,8 @@ export interface FlashcardDeckRecord {
   userId: string;
   title: string;
   description?: string;
+  collectionName?: string;
+  isArchived?: boolean;
   subjectId?: string;
   chapterId?: string;
   topicId?: string;
@@ -114,6 +116,8 @@ function mapDocToDeck(doc: Record<string, unknown>): FlashcardDeckRecord {
     userId: String(doc.userId ?? ''),
     title: String(doc.title ?? ''),
     description: doc.description ? String(doc.description) : undefined,
+    collectionName: doc.collectionName ? String(doc.collectionName) : undefined,
+    isArchived: Boolean(doc.isArchived),
     subjectId: doc.subjectId ? String(doc.subjectId) : undefined,
     chapterId: doc.chapterId ? String(doc.chapterId) : undefined,
     topicId: doc.topicId ? String(doc.topicId) : undefined,
@@ -197,6 +201,8 @@ export class MongooseFlashcardRepository implements FlashcardRepository {
       userId: new mongoose.Types.ObjectId(data.userId),
       title: data.title,
       description: data.description,
+      collectionName: data.collectionName,
+      isArchived: Boolean(data.isArchived),
       subjectId: toValidObjectIdOrUndefined(data.subjectId),
       chapterId: toValidObjectIdOrUndefined(data.chapterId),
       topicId: toValidObjectIdOrUndefined(data.topicId),

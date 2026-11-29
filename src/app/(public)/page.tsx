@@ -14,10 +14,11 @@ import {
   FolderUp,
   GraduationCap,
   Layers,
+  LogOut,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import { useUIPreferences } from '@/components/providers/app-providers';
+import { useAuthSession, useUIPreferences } from '@/components/providers/app-providers';
 import { ThemeLanguageControls } from '@/components/shared/theme-language-controls';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -102,6 +103,7 @@ const CURRICULUM_TRACKS = [
 
 export default function PublicLandingPage() {
   const { language } = useUIPreferences();
+  const { user, authLoading, signOut } = useAuthSession();
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -120,7 +122,7 @@ export default function PublicLandingPage() {
             className="hidden items-center gap-6 text-sm font-medium text-[var(--muted-foreground)] md:flex"
           >
             <Link href="/dashboard" className="hover:text-[var(--foreground)]">
-              {language === 'bn' ? 'ড্যাশবোর্ড' : 'Student Workspace'}
+              {language === 'bn' ? 'ড্যাশবোর্ড' : 'Study Workspace'}
             </Link>
             <Link href="/my-learning" className="hover:text-[var(--foreground)]">
               {language === 'bn' ? 'পাঠ্যক্রম' : 'Curriculum'}
@@ -128,23 +130,39 @@ export default function PublicLandingPage() {
             <Link href="/tutor" className="hover:text-[var(--foreground)]">
               {language === 'bn' ? 'এআই টিউটর' : 'AI Tutor'}
             </Link>
-            <Link href="/admin" className="hover:text-[var(--foreground)]">
-              {language === 'bn' ? 'অ্যাডমিন প্যানেল' : 'Admin CMS'}
+            <Link href="/settings/education" className="hover:text-[var(--foreground)]">
+              {language === 'bn' ? 'শিক্ষা ব্যবস্থা' : 'Education Setup'}
             </Link>
           </nav>
 
           <div className="flex items-center gap-2.5">
             <ThemeLanguageControls />
-            <Link href="/login">
-              <Button variant="ghost" size="sm">
-                {language === 'bn' ? 'লগ ইন' : 'Sign In'}
-              </Button>
-            </Link>
-            <Link href="/register">
-              <Button size="sm">
-                {language === 'bn' ? 'শুরু করুন' : 'Get Started'}
-              </Button>
-            </Link>
+            {!authLoading && user ? (
+              <>
+                <Link href="/dashboard">
+                  <Button size="sm">
+                    {language === 'bn' ? 'ওয়ার্কস্পেস খুলুন' : 'Open Workspace'}
+                  </Button>
+                </Link>
+                <Button variant="ghost" size="sm" onClick={() => void signOut()}>
+                  <LogOut className="size-3.5" />
+                  <span>{language === 'bn' ? 'সাইন আউট' : 'Sign Out'}</span>
+                </Button>
+              </>
+            ) : !authLoading ? (
+              <>
+                <Link href="/login">
+                  <Button variant="ghost" size="sm">
+                    {language === 'bn' ? 'লগ ইন' : 'Sign In'}
+                  </Button>
+                </Link>
+                <Link href="/register">
+                  <Button size="sm">
+                    {language === 'bn' ? 'শুরু করুন' : 'Get Started'}
+                  </Button>
+                </Link>
+              </>
+            ) : null}
           </div>
         </div>
       </header>
@@ -176,15 +194,17 @@ export default function PublicLandingPage() {
               <Link href="/dashboard">
                 <Button size="lg">
                   <span>
-                    {language === 'bn' ? 'শিক্ষার্থী ড্যাশবোর্ডে যান' : 'Launch Student Workspace'}
+                    {language === 'bn' ? 'ওয়ার্কস্পেস চালু করুন' : 'Launch Study Workspace'}
                   </span>
                   <ArrowRight className="size-4" />
                 </Button>
               </Link>
-              <Link href="/admin">
+              <Link href="/settings/education">
                 <Button variant="outline" size="lg">
-                  <ShieldCheck className="size-4" />
-                  <span>{language === 'bn' ? 'অ্যাডমিন সিএমএস' : 'Explore Admin CMS'}</span>
+                  <BookOpen className="size-4" />
+                  <span>
+                    {language === 'bn' ? 'শিক্ষা ব্যবস্থা কাস্টমাইজ' : 'Customize Education'}
+                  </span>
                 </Button>
               </Link>
             </div>
@@ -318,14 +338,16 @@ export default function PublicLandingPage() {
           <p>© {new Date().getFullYear()} LearnMate AI. Personalized AI Education Platform.</p>
           <div className="flex items-center gap-4">
             <Link href="/dashboard" className="hover:text-[var(--foreground)]">
-              Student Dashboard
+              Study Dashboard
             </Link>
-            <Link href="/admin" className="hover:text-[var(--foreground)]">
-              Admin Dashboard
+            <Link href="/settings/education" className="hover:text-[var(--foreground)]">
+              Education Setup
             </Link>
-            <Link href="/login" className="hover:text-[var(--foreground)]">
-              Sign In
-            </Link>
+            {!authLoading && !user ? (
+              <Link href="/login" className="hover:text-[var(--foreground)]">
+                Sign In
+              </Link>
+            ) : null}
           </div>
         </div>
       </footer>

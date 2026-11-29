@@ -17,9 +17,11 @@ import { structuredFlashcardOutputSchema } from '../../lib/validators/ai.ts';
 import {
   createFlashcardDeckSchema,
   createFlashcardItemSchema,
+  duplicateFlashcardDeckSchema,
   generateFlashcardsSchema,
   reviewQueueQuerySchema,
   submitFlashcardReviewSchema,
+  updateFlashcardDeckSchema,
   updateFlashcardItemSchema,
   type FlashcardMasteryState,
 } from '../../lib/validators/flashcards.ts';
@@ -179,7 +181,7 @@ export async function listDecksForStudent(
   repo: FlashcardRepository = getActiveFlashcardRepository(),
   now: Date = new Date(),
 ): Promise<{
-  decks: Array<FlashcardDeckRecord & FlashcardQueueBreakdown>;
+  decks: Array<FlashcardDeckRecord & FlashcardQueueBreakdown & { lastReviewedAt?: Date }>;
   overallSummary: FlashcardQueueBreakdown;
 }> {
   const verified = requireAuth(actor);
@@ -197,9 +199,16 @@ export async function listDecksForStudent(
 
   const enrichedDecks = decks.map((deck) => {
     const deckCards = cardsByDeck.get(deck.id) ?? [];
+    let lastReviewedAt: Date | undefined;
+    for (const c of deckCards) {
+      if (c.lastReviewedAt && (!lastReviewedAt || c.lastReviewedAt > lastReviewedAt)) {
+        lastReviewedAt = c.lastReviewedAt;
+      }
+    }
     return {
       ...deck,
       cardCount: deckCards.length,
+      lastReviewedAt,
       ...categorizeFlashcards(deckCards, now),
     };
   });
@@ -243,6 +252,8 @@ export async function createManualDeckForStudent(
     userId: verified.userId,
     title: data.title,
     description: data.description,
+    collectionName: data.collectionName,
+    isArchived: false,
     subjectId: data.subjectId,
     chapterId: data.chapterId,
     topicId: data.topicId,
@@ -365,6 +376,8 @@ export async function generateAIFlashcardsForStudent(
       userId: verified.userId,
       title: data.title || aiGenerated.data.title,
       description: `AI-generated active-recall flashcards for ${topicTitle}`,
+      collectionName: data.collectionName,
+      isArchived: false,
       subjectId: effectiveSubjectId,
       chapterId: effectiveChapterId,
       topicId: topic?.id ?? data.topicId,
@@ -426,6 +439,104 @@ export async function getDeckDetailForStudent(
     cards,
     summary: categorizeFlashcards(cards, now),
   };
+}
+
+export async function updateDeckForStudent(
+  actor: AuthenticatedActor | null | undefined,
+  deckId: string,
+  rawInput: unknown,
+  repo: FlashcardRepository = getActiveFlashcardRepository(),
+  curriculumRepo: CurriculumRepository = getActiveCurriculumRepository(),
+): Promise<{ deck: FlashcardDeckRecord }> {
+  const verified = requireAuth(actor);
+  const existing = await repo.findDeckById(deckId);
+  if (!existing) {
+    throw AppError.notFound('Flashcard deck');
+  }
+  assertResourceOwnership(verified, existing.userId);
+
+  const parsed = updateFlashcardDeckSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw AppError.validation('Invalid deck update payload', parsed.error.flatten());
+  }
+
+  const data = parsed.data;
+  if (data.subjectId) {
+    const subj = await curriculumRepo.findSubjectById(data.subjectId);
+    if (subj) assertCurriculumRecordReadable(subj, verified, 'Subject');
+  }
+  if (data.chapterId) {
+    const chap = await curriculumRepo.findChapterById(data.chapterId);
+    if (chap) assertCurriculumRecordReadable(chap, verified, 'Chapter');
+  }
+  if (data.topicId) {
+    const top = await curriculumRepo.findTopicById(data.topicId);
+    if (top) assertCurriculumRecordReadable(top, verified, 'Topic');
+  }
+
+  const updated = await repo.updateDeck(deckId, data);
+  if (!updated) {
+    throw AppError.notFound('Flashcard deck');
+  }
+  return { deck: updated };
+}
+
+export async function duplicateDeckForStudent(
+  actor: AuthenticatedActor | null | undefined,
+  deckId: string,
+  rawInput: unknown = {},
+  repo: FlashcardRepository = getActiveFlashcardRepository(),
+): Promise<{ deck: FlashcardDeckRecord; cards: FlashcardRecord[] }> {
+  const verified = requireAuth(actor);
+  const existing = await repo.findDeckById(deckId);
+  if (!existing) {
+    throw AppError.notFound('Flashcard deck');
+  }
+  assertResourceOwnership(verified, existing.userId);
+
+  const parsed = duplicateFlashcardDeckSchema.safeParse(rawInput ?? {});
+  if (!parsed.success) {
+    throw AppError.validation('Invalid deck duplicate payload', parsed.error.flatten());
+  }
+
+  const sourceCards = await repo.listCardsByDeck(existing.id, verified.userId);
+  const now = new Date();
+  const copyDeck = await repo.createDeck({
+    userId: verified.userId,
+    title: parsed.data.title ?? `${existing.title} (Copy)`.slice(0, 180),
+    description: existing.description,
+    collectionName: parsed.data.collectionName ?? existing.collectionName,
+    isArchived: false,
+    subjectId: existing.subjectId,
+    chapterId: existing.chapterId,
+    topicId: existing.topicId,
+    uploadedMaterialId: existing.uploadedMaterialId,
+    cardCount: sourceCards.length,
+    language: existing.language,
+  });
+
+  const copiedCards =
+    sourceCards.length > 0
+      ? await repo.createCardsBulk(
+          sourceCards.map((c) => ({
+            deckId: copyDeck.id,
+            userId: verified.userId,
+            topicId: c.topicId,
+            front: c.front,
+            back: c.back,
+            hint: c.hint,
+            easeFactor: parsed.data.resetProgress ? 2.5 : c.easeFactor,
+            intervalDays: parsed.data.resetProgress ? 0 : c.intervalDays,
+            repetitions: parsed.data.resetProgress ? 0 : c.repetitions,
+            nextReviewAt: parsed.data.resetProgress ? now : c.nextReviewAt,
+            lastReviewedAt: parsed.data.resetProgress ? undefined : c.lastReviewedAt,
+            lastRating: parsed.data.resetProgress ? undefined : c.lastRating,
+            masteryState: parsed.data.resetProgress ? 'new' : c.masteryState,
+          })),
+        )
+      : [];
+
+  return { deck: copyDeck, cards: copiedCards };
 }
 
 export async function deleteDeckForStudent(

@@ -4,7 +4,7 @@ import * as React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, Loader2, UserPlus } from 'lucide-react';
-import { useUIPreferences } from '@/components/providers/app-providers';
+import { useAuthSession, useUIPreferences } from '@/components/providers/app-providers';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -20,6 +20,7 @@ import { Input } from '@/components/ui/input';
 export default function RegisterPage() {
   const router = useRouter();
   const { language, setLanguage } = useUIPreferences();
+  const { setSessionUser } = useAuthSession();
   const [fullName, setFullName] = React.useState('');
   const [email, setEmail] = React.useState('');
   const [password, setPassword] = React.useState('');
@@ -53,6 +54,9 @@ export default function RegisterPage() {
         return;
       }
 
+      if (payload.data?.user) {
+        setSessionUser(payload.data.user);
+      }
       setLanguage(preferredLanguage);
       router.push('/onboarding');
       router.refresh();
