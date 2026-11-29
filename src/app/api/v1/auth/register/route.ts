@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { errorEnvelope, okEnvelope } from '@/lib/api/response';
-import { buildSessionCookieHeader } from '@/lib/auth/session';
+import {
+  DEFAULT_SESSION_TTL_SECONDS,
+  buildSessionCookieHeader,
+  isHttpsRequest,
+} from '@/lib/auth/session';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
 import { registerStudentAccount } from '@/modules/auth/auth-service';
 
@@ -23,7 +27,14 @@ export async function POST(request: Request) {
       }),
       { status: 201 },
     );
-    response.headers.set('Set-Cookie', buildSessionCookieHeader(result.sessionToken));
+    response.headers.set(
+      'Set-Cookie',
+      buildSessionCookieHeader(
+        result.sessionToken,
+        DEFAULT_SESSION_TTL_SECONDS,
+        isHttpsRequest(request),
+      ),
+    );
     return response;
   } catch (err) {
     const { statusCode, body } = errorEnvelope(err);

@@ -15,9 +15,12 @@ import {
 } from '../../lib/auth/rbac.ts';
 import { canTransitionDocumentStatus } from '../../lib/jobs/processor.ts';
 import {
+  assertSafeUserStoragePath,
+  assertTrustedVercelBlobUrl,
   getActiveStorageAdapter,
   isVercelBlobConfigured,
   validateUploadDescriptor,
+  VercelBlobStorageAdapter,
   type StorageAdapter,
 } from '../../lib/storage/adapter.ts';
 import {
@@ -400,11 +403,12 @@ export async function finalizeBlobUploadForStudent(
   }
 
   const data = parsed.data;
-  if (!data.storageKey.startsWith(`users/${verified.userId}/docs/`)) {
-    throw AppError.forbidden('Blob storage path must stay inside your personal document prefix');
-  }
+  assertSafeUserStoragePath(data.storageKey, verified.userId);
 
   const storageAdapter = deps.storageAdapter ?? getActiveStorageAdapter();
+  if (isVercelBlobConfigured() || storageAdapter instanceof VercelBlobStorageAdapter) {
+    assertTrustedVercelBlobUrl(data.blobUrl);
+  }
   const docRepo = deps.docRepo ?? getActiveDocumentRepository();
   const curriculumRepo = deps.curriculumRepo ?? getActiveCurriculumRepository();
   const jobRepo = deps.jobRepo ?? getActiveAIJobRepository();

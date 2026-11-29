@@ -233,7 +233,7 @@ export function AppShell({
   };
 
   return (
-    <div className="flex min-h-screen bg-[var(--background)] text-[var(--foreground)]">
+    <div className="flex min-h-screen overflow-x-clip bg-[var(--background)] text-[var(--foreground)]">
       {/* Desktop Collapsible Sticky Sidebar */}
       <aside
         className={cn(

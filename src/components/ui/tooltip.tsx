@@ -15,7 +15,7 @@ export function Tooltip({
       {children}
       <span
         role="tooltip"
-        className="pointer-events-none invisible absolute bottom-full left-1/2 z-50 mb-2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white opacity-0 shadow-md transition-all group-hover:visible group-hover:opacity-100 dark:bg-slate-100 dark:text-slate-900"
+        className="pointer-events-none hidden group-hover:block absolute bottom-full left-1/2 z-50 mb-2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white shadow-md dark:bg-slate-100 dark:text-slate-900"
       >
         {label}
       </span>

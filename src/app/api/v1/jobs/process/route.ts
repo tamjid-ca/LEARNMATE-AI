@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { AppError } from '@/lib/api/errors';
 import { errorEnvelope, okEnvelope } from '@/lib/api/response';
@@ -11,8 +12,11 @@ export const runtime = 'nodejs';
 function isAuthorizedCronRequest(request: Request): boolean {
   const cronSecret = process.env.CRON_SECRET?.trim();
   if (!cronSecret) return false;
-  const authHeader = request.headers.get('authorization')?.trim();
-  return authHeader === `Bearer ${cronSecret}`;
+  const authHeader = request.headers.get('authorization')?.trim() ?? '';
+  const expected = `Bearer ${cronSecret}`;
+  const a = Buffer.from(authHeader, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 async function handleProcessRequest(request: Request, rawInput: unknown) {

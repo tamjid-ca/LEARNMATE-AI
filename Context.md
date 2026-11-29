@@ -1,7 +1,7 @@
 # LearnMate AI — Remediation Context
 
 ## Current Status
-CURRENT_PHASE: 08
+CURRENT_PHASE: 09
 STATUS: COMPLETE
 
 > **Baseline Note:** Original SRS States 00–12 are COMPLETE at commit `d83eee5`. Original **State 13 (Deployment and Production Readiness)** will execute immediately after Remediation Phases `01`–`09` complete.
@@ -17,8 +17,8 @@ STATUS: COMPLETE
 [docs/REMEDIATION_PLAN.md](docs/REMEDIATION_PLAN.md)
 
 ## Current Issues
-1. **Workflow Polish Gaps**: Study Materials (`/materials`), Flashcards (`/flashcards`), Study Planner (`/planner`), Documents RAG (`/documents`), and Quiz Center (`/quizzes`) scoring/results have been reworked in **Phases 05–08**. Remaining cross-module Playwright E2E, security audit, and final polish are scheduled for **Phase 09**.
-2. **Vercel-Incompatible RAG Pipeline**: Reworked in **Phase 08** (`@vercel/blob/client`, binary `unpdf`/`jszip` extractors, SHA-256 dedup, durable `aiJobs` ingestion, and optional embeddings + Atlas `$vectorSearch` w/ keyword fallback). Live Atlas `$vectorSearch` / Vercel preview verification & Playwright E2E remain in **Phase 09**.
+1. **Remediation Complete (Phases 00–09)**: All functional, architectural, AI harness, UX/responsive, security hardening, RAG, and Quiz scoring/results remediation phases are COMPLETE and verified across Vitest (`21` suites, `85/85` tests) and Playwright E2E (`6/6` across `desktop-1280x800` & `mobile-375x812`).
+2. **Queued State 13 Deployment Readiness**: Final production config (`vercel.json` Cron schedule & headers, `/api/v1/health` readiness diagnostics, `scripts/seed.ts` + migration verification against Atlas, `docs/DEPLOYMENT.md` runbook, and live Vercel/Blob/Atlas Vector smoke verification).
 
 ## Completed Phases
 - **Original SRS States 00–12 (COMPLETE — `d83eee5`)**: Next.js 15 App Router baseline, Auth/RBAC, Global Curriculum CMS, OpenRouter gateway, Tutor/Materials, Quizzes, SM-2 Flashcards, Documents/RAG baseline, Deterministic Planner, Analytics/Notifications, Error hardening.
@@ -51,14 +51,19 @@ STATUS: COMPLETE
   - Extended `studyPlans` (`goalType`, `revisionPreference`, `dailySessionCount`, `commitments`, `chapterIds`) across `src/lib/database/schema-registry.ts`, `src/modules/planner/planner-repository.ts`, and `src/lib/validators/planner.ts` (including `enforceCapacityFeasibility`).
   - Upgraded `src/modules/planner/scheduler-engine.ts` (`computePerDayNetCapacities`, commitment-subtracted per-day allocation & rescheduling, `chapterIds` scope filtering, and `revisionPreference` cadence) & `src/modules/planner/planner-service.ts` (preserving completed tasks on recalculate/reschedule, custom exam/subject support, strict `FR-PLAN-011` honest weighting guard, and `AIHarnessManager` `planner` recommendations).
   - Built modular Study Planner UI (`src/components/planner/{types,planner-wizard,task-dialog,planner-workspace}.tsx` + `<Suspense>` page shell in `src/app/(student)/planner/page.tsx`) with 5-Step Guided Creation Wizard, missed-tasks Smart Reschedule alert, Today/Calendar/Roadmap/Timeline tabs, and task CRUD dialog; added `tests/phase-07-planner.test.ts` (3 passing tests).
-- **Phase 08 — Vercel-Compatible Binary RAG Pipeline & Quiz Scoring/Results Fix (COMPLETE)**:
+- **Phase 08 — Vercel-Compatible Binary RAG Pipeline & Quiz Scoring/Results Fix (COMPLETE, commit `8e82d15`)**:
   - Installed `@vercel/blob`, `unpdf`, `jszip`, added `serverExternalPackages: ['unpdf']` in `next.config.mjs`, and documented `AI_EMBEDDING_PROVIDER`, `AI_EMBEDDING_MODEL`, `AI_EMBEDDING_API_KEY`, and `ATLAS_VECTOR_INDEX_NAME` in `.env.example`.
   - Built `VercelBlobStorageAdapter` + `LocalMemoryStorageAdapter` (`src/lib/storage/adapter.ts`), `/api/v1/documents/upload-token`, multipart fallback in `/api/v1/documents`, SHA-256 `contentSha256` deduplication, real binary PDF (`unpdf`) & DOCX (`jszip`) extraction, durable `aiJobs` `document_ingestion` stages (`uploaded -> extracting -> chunking -> indexing -> ready | failed`) with retry support, Atlas `$vectorSearch` + keyword fallback, multi-doc Q&A (`documentIds`), storage cleanup on deletion, modular `src/components/documents/documents-workspace.tsx`, and `tests/phase-08-rag-vercel.test.ts` (3 passing tests).
   - Fixed Quiz Center (`/quizzes`) scoring, results & weak-topic analysis: `.select('+correctOptionIds +expectedShortAnswerRubric +explanation')` in `MongooseQuizRepository.listQuestionsByQuiz`, `normalizeCorrectOptionIds` + `evaluateShortAnswerFallback` in `quiz-service.ts`, and full results viewer/option text/summary metrics/review links in `src/app/(student)/quizzes/page.tsx`.
+- **Phase 09 — Complete Integration, QA, Security Review, Playwright E2E & Responsive Verification (COMPLETE)**:
+  - Hardened object storage & cron security: added `assertSafeUserStoragePath` and `assertTrustedVercelBlobUrl` in `src/lib/storage/adapter.ts` and enforced them in `VercelBlobStorageAdapter.getObjectBytes`, `/api/v1/documents/upload-token`, and `finalizeBlobUploadForStudent`; switched `/api/v1/jobs/process` `CRON_SECRET` verification to `timingSafeEqual`; expanded `FORBIDDEN_PUBLIC_SECRETS` in `scripts/lint.mjs`; updated `/api/v1/health` (`state: 'phase-09'`).
+  - Added `tests/phase-09-integration-security.test.ts` (4 tests) auditing all 30 MongoDB collections, sensitive field exclusion, Phase 01–08 compound indexes, storage path traversal/Blob SSRF/timing-safe cron auth, cross-tenant isolation & RBAC, and full end-to-end service integration.
+  - Installed `@playwright/test`, expanded `playwright.config.ts` (`desktop-1280x800` & `mobile-375x812`) & `tests/e2e/critical-journeys.spec.ts`, and fixed 3 live E2E-discovered bugs: `isHttpsRequest(request)` cookie `Secure` detection (`src/lib/auth/session.ts` + `register`/`login`/`onboarding` routes), `middleware.ts` request host preservation on redirects, `Tooltip` `hidden group-hover:block` + `AppShell` `overflow-x-clip` eliminating desktop overflow, and responsive `/onboarding` button wrapping + `window.location.assign('/dashboard')`.
+  - Reconciled `docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API_SPECIFICATION.md`, `docs/AI_INTEGRATION.md`, and `docs/TESTING_STRATEGY.md`.
 
 ## Current Phase
-- **Objective**: Phase 08 implemented and verified cleanly (`tsc --noEmit` 0 errors, `lint` 0 violations across 223 files, `81/81` passing tests across 20 suites, clean `next build`).
-- **Files Created/Updated**: `next.config.mjs`, `.env.example`, `package.json`, `package-lock.json`, `src/lib/storage/adapter.ts`, `src/lib/database/schema-registry.ts`, `src/lib/validators/documents.ts`, `src/modules/quizzes/{quiz-repository,quiz-service}.ts`, `src/app/(student)/quizzes/page.tsx`, `src/modules/documents/{document-repository,rag-engine,document-service}.ts`, `src/app/api/v1/documents/{route.ts,[documentId]/route.ts,upload-token/route.ts}`, `src/components/documents/documents-workspace.tsx`, `src/app/(student)/documents/page.tsx`, and `tests/phase-08-rag-vercel.test.ts`.
+- **Objective**: Phase 09 implemented and verified cleanly across static checks, unit/integration suites, production build, and live Playwright responsive E2E (`desktop-1280x800` & `mobile-375x812`).
+- **Files Created/Updated**: `src/lib/storage/adapter.ts`, `src/app/api/v1/documents/upload-token/route.ts`, `src/modules/documents/document-service.ts`, `src/app/api/v1/jobs/process/route.ts`, `src/app/api/v1/health/route.ts`, `scripts/lint.mjs`, `src/lib/auth/session.ts`, `src/app/api/v1/auth/{register,login}/route.ts`, `src/app/api/v1/onboarding/route.ts`, `src/middleware.ts`, `src/components/ui/tooltip.tsx`, `src/components/shared/app-shell.tsx`, `src/app/(student)/onboarding/page.tsx`, `package.json`, `package-lock.json`, `playwright.config.ts`, `tests/phase-09-integration-security.test.ts`, `tests/e2e/critical-journeys.spec.ts`, `docs/{ARCHITECTURE,DATABASE_SCHEMA,API_SPECIFICATION,AI_INTEGRATION,TESTING_STRATEGY}.md`, and `Context.md`.
 
 ## Education Architecture
 - **Current Schemas**: 30 compiled collections (`27` SRS collections + `educationLabelConfigs` + `userHarnessSettings` + `aiJobs`) with owner-partitioned unique indexes on `educationSystems`, `educationLevels`, `examinations`, `subjects`, `userHarnessSettings`, and `aiJobs`.
@@ -80,12 +85,13 @@ STATUS: COMPLETE
 - **Phase 06 + Navigation Polish Additions**: `useAuthSession()` provider hiding `Sign In` when signed in, bottom sidebar clickable Profile + `Sign Out` menu replacing Admin Console (`AppShell` & landing header), 3D card flip animations (`globals.css` w/ `prefers-reduced-motion`), `FlipReviewStage` (`Space`, `1`–`4`, `H`, real durationMs), `DeckFormDialog`/`AIDeckGenerateDialog`/`DeckCardsDialog`, and `FlashcardsWorkspace`.
 - **Phase 07 Additions**: 5-step `PlannerWizard` (Goal/Custom Exam/Personal Goal -> Subjects/Proficiency/Chapter Scope -> Availability/Commitments -> Revision Cadence -> Live Feasibility Preview), `StudyTaskDialog` + `ConfirmDialog`, and tabbed `PlannerWorkspace` (`Today & Tasks`, `Weekly Calendar`, `Subject Roadmap`, `Timeline`).
 - **Phase 08 Additions**: Modular `DocumentsWorkspace` (`src/components/documents/documents-workspace.tsx` inside `<Suspense>`) supporting Vercel Blob direct upload + multipart binary FormData upload, ingestion retry, multi-document grounded Q&A with retrieval-mode badges & citations, plus `/quizzes` attempt Results viewer, summary tiles, readable option text, and clickable Tutor/Materials weak-topic review links.
+- **Phase 09 Additions**: `Tooltip` off-edge overflow fix (`hidden group-hover:block`), `AppShell` `overflow-x-clip`, responsive `/onboarding` button wrapping & `window.location.assign('/dashboard')` post-completion transition, HTTP/HTTPS-aware session cookie `Secure` flag, and `middleware.ts` request host preservation on redirects.
 
 ## Testing
-- **Commands Executed (Phase 08 Verification)**: `npm run typecheck && npm run lint && npm test` and `NEXT_DIST_DIR=.next-build npm run build`
-- **Passed**: TypeScript `0` errors; Lint `0` violations across `223` source files; Vitest `81/81` passing across `20` suites (`state-01`..`12` + `phase-01`..`phase-08`); `next build` production bundle compiled cleanly.
+- **Commands Executed (Phase 09 Verification)**: `npm run typecheck && npm run lint && npm test && npm run build` and `npm run test:e2e`
+- **Passed**: TypeScript `0` errors; Lint `0` violations across `223` source files; Vitest `85/85` passing across `21` suites (`state-01`..`12` + `phase-01`..`09`); `next build` production bundle compiled cleanly (`76/76` static/dynamic pages); Playwright E2E `6/6` passing across `desktop-1280x800` & `mobile-375x812` with zero horizontal overflow.
 - **Failed**: None.
-- **Outstanding Tests**: `phase-09` integration/security suite and expanded Playwright E2E responsive verification (`mobile` + `desktop`).
+- **Outstanding Tests**: Live Vercel deployment & live Vercel Blob / Atlas `$vectorSearch` smoke check in State 13.
 
 ## Blockers
 - `TAVILY_API_KEY` or `BRAVE_SEARCH_API_KEY` optional for live web search calls (unconfigured environments handled gracefully with `WebSearchUnavailableError`).
@@ -98,9 +104,9 @@ STATUS: COMPLETE
 - Removed separate Admin Console UI entry points (users manage their own education systems/content directly), hid top `Sign In` once signed in, and moved the clickable User Profile & `Sign Out` menu to the bottom sidebar footer.
 
 ## Next Action
-- **Exact Next Phase**: **Phase 09 — Complete Integration, QA, Security Review, Playwright E2E & Responsive Verification** (final remediation phase before completing State 13 production readiness).
+- **Exact Next State**: **State 13 — Deployment and Production Readiness** (all Remediation Phases `00`–`09` complete).
 - **First Tasks**:
-  1. Add `tests/phase-09-integration-security.test.ts` covering cross-module RBAC/ownership isolation, notification persistence, custom education labels, AI harness bounds, RAG injection/dedup safety, and UI error boundaries.
-  2. Expand `tests/e2e/critical-journeys.spec.ts` to verify core interactive journeys across mobile (`375x812`) and desktop (`1280x800`) viewports, and execute Playwright E2E.
-  3. Reconcile architecture/schema/API/AI/testing documentation (`docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API_SPECIFICATION.md`, `docs/AI_INTEGRATION.md`, `docs/TESTING_STRATEGY.md`) and run the complete verification gate (`typecheck`, `lint`, `test`, `build`, `playwright`).
-- **Key Files to Inspect First**: `Context.md`, `docs/REMEDIATION_PLAN.md`, `tests/e2e/critical-journeys.spec.ts`, `playwright.config.ts`.
+  1. Finalize `vercel.json` (Cron schedule for `/api/v1/jobs/process` recovery, security headers, function `maxDuration`/memory config) and review `next.config.mjs`.
+  2. Enhance `/api/v1/health` readiness diagnostics (MongoDB + OpenRouter + Blob + Web Search configuration status without leaking secrets) and verify `scripts/seed.ts` + `scripts/migrate-custom-education.ts` idempotency against Atlas.
+  3. Finalize `docs/DEPLOYMENT.md` production deployment & Atlas Vector index runbook and run full final verification gate (`typecheck`, `lint`, `test`, `build`, `test:e2e`).
+- **Key Files to Inspect First**: `Context.md`, `docs/REMEDIATION_PLAN.md`, `docs/DEPLOYMENT.md`, `src/app/api/v1/health/route.ts`, `scripts/seed.ts`, `next.config.mjs`.

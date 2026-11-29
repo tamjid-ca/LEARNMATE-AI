@@ -95,7 +95,15 @@ export async function middleware(request: NextRequest) {
   const decision = evaluateRouteAccess(pathname, actor);
 
   if (!decision.allowed) {
-    return NextResponse.redirect(new URL(decision.redirectTo, request.url));
+    const proto =
+      request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() ||
+      request.nextUrl.protocol.replace(':', '') ||
+      'http';
+    const host =
+      request.headers.get('x-forwarded-host') ||
+      request.headers.get('host') ||
+      request.nextUrl.host;
+    return NextResponse.redirect(new URL(decision.redirectTo, `${proto}://${host}`));
   }
 
   return NextResponse.next();

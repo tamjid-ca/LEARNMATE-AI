@@ -157,10 +157,21 @@ export function verifyActionToken(
   }
 }
 
+export function isHttpsRequest(request: Request): boolean {
+  const forwardedProto = request.headers
+    .get('x-forwarded-proto')
+    ?.split(',')[0]
+    ?.trim()
+    .toLowerCase();
+  if (forwardedProto === 'https') return true;
+  if (forwardedProto === 'http') return false;
+  return request.url.startsWith('https://');
+}
+
 export function buildSessionCookieHeader(
   token: string,
   maxAgeSeconds = DEFAULT_SESSION_TTL_SECONDS,
-  isProduction = process.env.NODE_ENV === 'production',
+  isSecure = process.env.NODE_ENV === 'production',
 ): string {
   const parts = [
     `${SESSION_COOKIE_NAME}=${token}`,
@@ -169,7 +180,7 @@ export function buildSessionCookieHeader(
     'SameSite=Lax',
     `Max-Age=${maxAgeSeconds}`,
   ];
-  if (isProduction) {
+  if (isSecure) {
     parts.push('Secure');
   }
   return parts.join('; ');

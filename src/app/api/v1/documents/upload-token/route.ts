@@ -6,6 +6,7 @@ import { resolveActorFromHeaders } from '@/lib/auth/session';
 import { AppError } from '@/lib/api/errors';
 import {
   ALLOWED_UPLOAD_MIME_TYPES,
+  assertSafeUserStoragePath,
   isVercelBlobConfigured,
   MAX_UPLOAD_BYTES,
 } from '@/lib/storage/adapter';
@@ -28,9 +29,7 @@ export async function POST(request: Request) {
       body,
       request,
       onBeforeGenerateToken: async (pathname) => {
-        if (!pathname.startsWith(`users/${verified.userId}/docs/`)) {
-          throw AppError.forbidden('Blob uploads must target your user document prefix.');
-        }
+        assertSafeUserStoragePath(pathname, verified.userId);
         return {
           allowedContentTypes: Object.keys(ALLOWED_UPLOAD_MIME_TYPES),
           maximumSizeInBytes: MAX_UPLOAD_BYTES,

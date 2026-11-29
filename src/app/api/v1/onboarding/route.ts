@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import { errorEnvelope, okEnvelope } from '@/lib/api/response';
 import {
+  DEFAULT_SESSION_TTL_SECONDS,
   buildSessionCookieHeader,
+  isHttpsRequest,
   resolveActorFromHeaders,
 } from '@/lib/auth/session';
 import {
@@ -36,7 +38,14 @@ export async function POST(request: Request) {
     const result = await completeOnboardingWorkflow(actor, body);
 
     const response = NextResponse.json(okEnvelope({ user: result.user }), { status: 200 });
-    response.headers.set('Set-Cookie', buildSessionCookieHeader(result.sessionToken));
+    response.headers.set(
+      'Set-Cookie',
+      buildSessionCookieHeader(
+        result.sessionToken,
+        DEFAULT_SESSION_TTL_SECONDS,
+        isHttpsRequest(request),
+      ),
+    );
     return response;
   } catch (err) {
     const { statusCode, body } = errorEnvelope(err);

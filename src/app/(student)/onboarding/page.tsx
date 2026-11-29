@@ -1,7 +1,6 @@
 'use client';
 
 import * as React from 'react';
-import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   CheckCircle2,
@@ -63,7 +62,6 @@ const LEARNING_STYLE_OPTIONS: ReadonlyArray<{
 ];
 
 export default function StudentOnboardingPage() {
-  const router = useRouter();
   const { language, setLanguage } = useUIPreferences();
 
   const [country, setCountry] = React.useState('BD');
@@ -180,8 +178,7 @@ export default function StudentOnboardingPage() {
           ? 'শিক্ষাব্যবস্থা ও অধ্যয়ন প্রোফাইল সংরক্ষিত হয়েছে!'
           : 'Study profile & education track saved!',
       );
-      router.push('/dashboard');
-      router.refresh();
+      window.location.assign('/dashboard');
     } catch (err) {
       setError('Network error while saving onboarding preferences.');
       notify.error(err, 'Network error while saving onboarding preferences.');
@@ -238,9 +235,10 @@ export default function StudentOnboardingPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <Button
                 type="button"
+                className="h-auto min-h-10 whitespace-normal py-2 text-center"
                 variant={educationMode === 'standard' ? 'default' : 'outline'}
                 onClick={() => setEducationMode('standard')}
               >
@@ -248,6 +246,7 @@ export default function StudentOnboardingPage() {
               </Button>
               <Button
                 type="button"
+                className="h-auto min-h-10 whitespace-normal py-2 text-center"
                 variant={educationMode === 'custom' ? 'default' : 'outline'}
                 onClick={() => setEducationMode('custom')}
               >
@@ -496,7 +495,12 @@ export default function StudentOnboardingPage() {
             </div>
           </CardContent>
           <CardFooter className="justify-end border-t border-[var(--border)] pt-4">
-            <Button type="submit" size="lg" disabled={submitting}>
+            <Button
+              type="submit"
+              size="lg"
+              className="h-auto min-h-11 w-full whitespace-normal py-2.5 text-center sm:w-auto"
+              disabled={submitting}
+            >
               {submitting ? (
                 <>
                   <Loader2 className="size-4 animate-spin" />

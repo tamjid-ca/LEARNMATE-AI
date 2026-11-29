@@ -45,6 +45,51 @@ export function isVercelBlobConfigured(): boolean {
   return Boolean(process.env.BLOB_READ_WRITE_TOKEN?.trim());
 }
 
+/**
+ * Prevents path traversal (`..`), backslash smuggling, and cross-user prefix writes.
+ */
+export function assertSafeUserStoragePath(storageKey: string, userId: string): string {
+  const trimmed = storageKey.trim();
+  if (!trimmed || !userId || trimmed.includes('\0') || trimmed.includes('\\') || /[\x00-\x1f\x7f]/.test(trimmed)) {
+    throw AppError.forbidden('Invalid or unauthorized storage path.');
+  }
+  if (trimmed.startsWith('/')) {
+    throw AppError.forbidden('Invalid or unauthorized storage path.');
+  }
+  const segments = trimmed.split('/');
+  if (
+    segments.length < 4 ||
+    segments[0] !== 'users' ||
+    segments[1] !== userId ||
+    segments[2] !== 'docs' ||
+    segments.some((seg) => !seg || seg === '.' || seg === '..')
+  ) {
+    throw AppError.forbidden('Blob storage path must stay cleanly inside your personal document prefix.');
+  }
+  return trimmed;
+}
+
+/**
+ * Ensures Vercel Blob downloads only hit verified HTTPS Vercel Blob storage hosts,
+ * preventing SSRF and `BLOB_READ_WRITE_TOKEN` exfiltration to untrusted domains.
+ */
+export function assertTrustedVercelBlobUrl(blobUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(blobUrl);
+  } catch {
+    throw AppError.validation('Untrusted blob storage URL.');
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    throw AppError.validation('Untrusted blob storage URL.');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!host.endsWith('.blob.vercel-storage.com')) {
+    throw AppError.validation('Untrusted blob storage URL.');
+  }
+  return parsed;
+}
+
 export function validateUploadDescriptor(descriptor: UploadFileDescriptor): DocumentFormat {
   if (!descriptor.ownerUserId) {
     throw AppError.unauthorized('Upload requires an authenticated owner');
@@ -89,15 +134,13 @@ export class VercelBlobStorageAdapter implements StorageAdapter {
   }
 
   async getObjectBytes(storageKeyOrUrl: string): Promise<Uint8Array> {
-    if (!storageKeyOrUrl.startsWith('http://') && !storageKeyOrUrl.startsWith('https://')) {
-      throw new AppError('NOT_FOUND', 'Blob download requires a valid blob URL', 404);
-    }
+    const trustedUrl = assertTrustedVercelBlobUrl(storageKeyOrUrl);
     const headers: Record<string, string> = {};
     const token = process.env.BLOB_READ_WRITE_TOKEN?.trim();
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
-    const response = await fetch(storageKeyOrUrl, { headers });
+    const response = await fetch(trustedUrl.toString(), { headers });
     if (!response.ok) {
       throw new AppError(
         'INTERNAL_ERROR',
