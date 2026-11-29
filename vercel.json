@@ -1,0 +1,77 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [
+    {
+      "path": "/api/v1/jobs/process?limit=10",
+      "schedule": "*/5 * * * *"
+    }
+  ],
+  "functions": {
+    "src/app/api/v1/tutor/conversations/[conversationId]/messages/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/v1/materials/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/v1/materials/[materialId]/regenerate-section/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/v1/quizzes/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/v1/attempts/[attemptId]/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/v1/flashcards/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/v1/study-plans/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/v1/documents/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/v1/documents/[documentId]/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/v1/jobs/process/route.ts": {
+      "maxDuration": 60
+    }
+  },
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=()"
+        },
+        {
+          "key": "Strict-Transport-Security",
+          "value": "max-age=63072000; includeSubDomains; preload"
+        }
+      ]
+    },
+    {
+      "source": "/api/v1/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        }
+      ]
+    }
+  ]
+}

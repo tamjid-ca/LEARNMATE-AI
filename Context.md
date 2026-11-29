@@ -1,10 +1,11 @@
 # LearnMate AI — Remediation Context
 
 ## Current Status
+CURRENT_STATE: 13
 CURRENT_PHASE: 09
 STATUS: COMPLETE
 
-> **Baseline Note:** Original SRS States 00–12 are COMPLETE at commit `d83eee5`. Original **State 13 (Deployment and Production Readiness)** will execute immediately after Remediation Phases `01`–`09` complete.
+> **Baseline & Completion Note:** Original SRS States `00`–`13` and Remediation Phases `00`–`09` are all **COMPLETE** and verified end-to-end. Production deployment (`vercel --prod`) awaits explicit user approval per `docs/DEPLOYMENT.md`.
 
 ## Permanent Specification
 - Requirements: [docs/PROJECT_SRS.md](docs/PROJECT_SRS.md)
@@ -17,8 +18,8 @@ STATUS: COMPLETE
 [docs/REMEDIATION_PLAN.md](docs/REMEDIATION_PLAN.md)
 
 ## Current Issues
-1. **Remediation Complete (Phases 00–09)**: All functional, architectural, AI harness, UX/responsive, security hardening, RAG, and Quiz scoring/results remediation phases are COMPLETE and verified across Vitest (`21` suites, `85/85` tests) and Playwright E2E (`6/6` across `desktop-1280x800` & `mobile-375x812`).
-2. **Queued State 13 Deployment Readiness**: Final production config (`vercel.json` Cron schedule & headers, `/api/v1/health` readiness diagnostics, `scripts/seed.ts` + migration verification against Atlas, `docs/DEPLOYMENT.md` runbook, and live Vercel/Blob/Atlas Vector smoke verification).
+1. **All Project States & Remediations Complete**: Original SRS States `00`–`13` and Remediation Phases `00`–`09` are **COMPLETE**, verified cleanly across TypeScript, security linting, Vitest (`22` suites, `89/89` tests), Next.js production build, live MongoDB Atlas CLI checks, and Playwright E2E (`6/6` across desktop & mobile).
+2. **Release Approval Gate**: Awaiting explicit user approval before running `vercel --prod` or configuring production Vercel Blob / Atlas Vector Search keys (`BLOB_READ_WRITE_TOKEN`, `ATLAS_VECTOR_INDEX_NAME`) in Vercel Project Settings.
 
 ## Completed Phases
 - **Original SRS States 00–12 (COMPLETE — `d83eee5`)**: Next.js 15 App Router baseline, Auth/RBAC, Global Curriculum CMS, OpenRouter gateway, Tutor/Materials, Quizzes, SM-2 Flashcards, Documents/RAG baseline, Deterministic Planner, Analytics/Notifications, Error hardening.
@@ -55,15 +56,20 @@ STATUS: COMPLETE
   - Installed `@vercel/blob`, `unpdf`, `jszip`, added `serverExternalPackages: ['unpdf']` in `next.config.mjs`, and documented `AI_EMBEDDING_PROVIDER`, `AI_EMBEDDING_MODEL`, `AI_EMBEDDING_API_KEY`, and `ATLAS_VECTOR_INDEX_NAME` in `.env.example`.
   - Built `VercelBlobStorageAdapter` + `LocalMemoryStorageAdapter` (`src/lib/storage/adapter.ts`), `/api/v1/documents/upload-token`, multipart fallback in `/api/v1/documents`, SHA-256 `contentSha256` deduplication, real binary PDF (`unpdf`) & DOCX (`jszip`) extraction, durable `aiJobs` `document_ingestion` stages (`uploaded -> extracting -> chunking -> indexing -> ready | failed`) with retry support, Atlas `$vectorSearch` + keyword fallback, multi-doc Q&A (`documentIds`), storage cleanup on deletion, modular `src/components/documents/documents-workspace.tsx`, and `tests/phase-08-rag-vercel.test.ts` (3 passing tests).
   - Fixed Quiz Center (`/quizzes`) scoring, results & weak-topic analysis: `.select('+correctOptionIds +expectedShortAnswerRubric +explanation')` in `MongooseQuizRepository.listQuestionsByQuiz`, `normalizeCorrectOptionIds` + `evaluateShortAnswerFallback` in `quiz-service.ts`, and full results viewer/option text/summary metrics/review links in `src/app/(student)/quizzes/page.tsx`.
-- **Phase 09 — Complete Integration, QA, Security Review, Playwright E2E & Responsive Verification (COMPLETE)**:
+- **Phase 09 — Complete Integration, QA, Security Review, Playwright E2E & Responsive Verification (COMPLETE, commit `754cfed`)**:
   - Hardened object storage & cron security: added `assertSafeUserStoragePath` and `assertTrustedVercelBlobUrl` in `src/lib/storage/adapter.ts` and enforced them in `VercelBlobStorageAdapter.getObjectBytes`, `/api/v1/documents/upload-token`, and `finalizeBlobUploadForStudent`; switched `/api/v1/jobs/process` `CRON_SECRET` verification to `timingSafeEqual`; expanded `FORBIDDEN_PUBLIC_SECRETS` in `scripts/lint.mjs`; updated `/api/v1/health` (`state: 'phase-09'`).
   - Added `tests/phase-09-integration-security.test.ts` (4 tests) auditing all 30 MongoDB collections, sensitive field exclusion, Phase 01–08 compound indexes, storage path traversal/Blob SSRF/timing-safe cron auth, cross-tenant isolation & RBAC, and full end-to-end service integration.
   - Installed `@playwright/test`, expanded `playwright.config.ts` (`desktop-1280x800` & `mobile-375x812`) & `tests/e2e/critical-journeys.spec.ts`, and fixed 3 live E2E-discovered bugs: `isHttpsRequest(request)` cookie `Secure` detection (`src/lib/auth/session.ts` + `register`/`login`/`onboarding` routes), `middleware.ts` request host preservation on redirects, `Tooltip` `hidden group-hover:block` + `AppShell` `overflow-x-clip` eliminating desktop overflow, and responsive `/onboarding` button wrapping + `window.location.assign('/dashboard')`.
   - Reconciled `docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API_SPECIFICATION.md`, `docs/AI_INTEGRATION.md`, and `docs/TESTING_STRATEGY.md`.
+- **State 13 — Deployment and Production Readiness (COMPLETE)**:
+  - Created `vercel.json` (`/api/v1/jobs/process` Cron every 5 minutes, `maxDuration: 60` on AI/RAG/job serverless routes, global security headers, and `Cache-Control: no-store` on `/api/v1/*`) and added `TAVILY_API_KEY` & `BRAVE_SEARCH_API_KEY` to `.env.example`.
+  - Implemented secret-safe `buildHealthReadinessReport` (`src/lib/health/readiness.ts`) and upgraded `GET /api/v1/health` (supporting `?deep=1` live MongoDB Atlas latency check with `200`/`503` + `Cache-Control: no-store`).
+  - Added idempotent CLI database scripts `scripts/sync-indexes.ts` (`npm run db:indexes`) and `scripts/seed.ts` (`npm run db:seed`), added `db:migrate` script alias in `package.json`, and verified all 3 scripts (`db:indexes`, `db:seed`, `db:migrate -- --dry-run`) cleanly against live MongoDB Atlas.
+  - Finalized `docs/DEPLOYMENT.md` production runbook (including Atlas Vector Search index JSON and smoke checklist), added `tests/state-13-deployment-readiness.test.ts` (4 passing tests), and extended `tests/e2e/critical-journeys.spec.ts` to assert live `GET /api/v1/health?deep=1`.
 
 ## Current Phase
-- **Objective**: Phase 09 implemented and verified cleanly across static checks, unit/integration suites, production build, and live Playwright responsive E2E (`desktop-1280x800` & `mobile-375x812`).
-- **Files Created/Updated**: `src/lib/storage/adapter.ts`, `src/app/api/v1/documents/upload-token/route.ts`, `src/modules/documents/document-service.ts`, `src/app/api/v1/jobs/process/route.ts`, `src/app/api/v1/health/route.ts`, `scripts/lint.mjs`, `src/lib/auth/session.ts`, `src/app/api/v1/auth/{register,login}/route.ts`, `src/app/api/v1/onboarding/route.ts`, `src/middleware.ts`, `src/components/ui/tooltip.tsx`, `src/components/shared/app-shell.tsx`, `src/app/(student)/onboarding/page.tsx`, `package.json`, `package-lock.json`, `playwright.config.ts`, `tests/phase-09-integration-security.test.ts`, `tests/e2e/critical-journeys.spec.ts`, `docs/{ARCHITECTURE,DATABASE_SCHEMA,API_SPECIFICATION,AI_INTEGRATION,TESTING_STRATEGY}.md`, and `Context.md`.
+- **Objective**: **State 13 (Deployment & Production Readiness)** implemented and verified cleanly — completing all SRS States `00`–`13` and Remediation Phases `00`–`09`.
+- **Files Created/Updated**: `vercel.json`, `.env.example`, `package.json`, `src/lib/health/readiness.ts`, `src/app/api/v1/health/route.ts`, `scripts/sync-indexes.ts`, `scripts/seed.ts`, `docs/DEPLOYMENT.md`, `docs/IMPLEMENTATION_PLAN.md`, `tests/state-13-deployment-readiness.test.ts`, `tests/e2e/critical-journeys.spec.ts`, and `Context.md`.
 
 ## Education Architecture
 - **Current Schemas**: 30 compiled collections (`27` SRS collections + `educationLabelConfigs` + `userHarnessSettings` + `aiJobs`) with owner-partitioned unique indexes on `educationSystems`, `educationLevels`, `examinations`, `subjects`, `userHarnessSettings`, and `aiJobs`.
@@ -88,10 +94,10 @@ STATUS: COMPLETE
 - **Phase 09 Additions**: `Tooltip` off-edge overflow fix (`hidden group-hover:block`), `AppShell` `overflow-x-clip`, responsive `/onboarding` button wrapping & `window.location.assign('/dashboard')` post-completion transition, HTTP/HTTPS-aware session cookie `Secure` flag, and `middleware.ts` request host preservation on redirects.
 
 ## Testing
-- **Commands Executed (Phase 09 Verification)**: `npm run typecheck && npm run lint && npm test && npm run build` and `npm run test:e2e`
-- **Passed**: TypeScript `0` errors; Lint `0` violations across `223` source files; Vitest `85/85` passing across `21` suites (`state-01`..`12` + `phase-01`..`09`); `next build` production bundle compiled cleanly (`76/76` static/dynamic pages); Playwright E2E `6/6` passing across `desktop-1280x800` & `mobile-375x812` with zero horizontal overflow.
+- **Commands Executed (State 13 Verification)**: `npm run typecheck && npm run lint && npm test && npm run build`, `npm run db:indexes && npm run db:seed && npm run db:migrate -- --dry-run`, and `npm run test:e2e`
+- **Passed**: TypeScript `0` errors; Lint `0` violations across `224` source files; Vitest `89/89` passing across `22` suites (`state-01`..`13` + `phase-01`..`09`); `next build` production bundle compiled cleanly; Atlas CLI `db:indexes` (`30` collections synced), `db:seed` (idempotent `0` inserts / verified counts), `db:migrate --dry-run` (`0` pending updates); Playwright E2E `6/6` passing across `desktop-1280x800` & `mobile-375x812` including live `/api/v1/health?deep=1`.
 - **Failed**: None.
-- **Outstanding Tests**: Live Vercel deployment & live Vercel Blob / Atlas `$vectorSearch` smoke check in State 13.
+- **Outstanding Tests**: Optional live Vercel Preview/Production smoke test after user triggers Vercel deployment.
 
 ## Blockers
 - `TAVILY_API_KEY` or `BRAVE_SEARCH_API_KEY` optional for live web search calls (unconfigured environments handled gracefully with `WebSearchUnavailableError`).
@@ -104,9 +110,6 @@ STATUS: COMPLETE
 - Removed separate Admin Console UI entry points (users manage their own education systems/content directly), hid top `Sign In` once signed in, and moved the clickable User Profile & `Sign Out` menu to the bottom sidebar footer.
 
 ## Next Action
-- **Exact Next State**: **State 13 — Deployment and Production Readiness** (all Remediation Phases `00`–`09` complete).
-- **First Tasks**:
-  1. Finalize `vercel.json` (Cron schedule for `/api/v1/jobs/process` recovery, security headers, function `maxDuration`/memory config) and review `next.config.mjs`.
-  2. Enhance `/api/v1/health` readiness diagnostics (MongoDB + OpenRouter + Blob + Web Search configuration status without leaking secrets) and verify `scripts/seed.ts` + `scripts/migrate-custom-education.ts` idempotency against Atlas.
-  3. Finalize `docs/DEPLOYMENT.md` production deployment & Atlas Vector index runbook and run full final verification gate (`typecheck`, `lint`, `test`, `build`, `test:e2e`).
-- **Key Files to Inspect First**: `Context.md`, `docs/REMEDIATION_PLAN.md`, `docs/DEPLOYMENT.md`, `src/app/api/v1/health/route.ts`, `scripts/seed.ts`, `next.config.mjs`.
+- **All States & Remediation Phases Complete**: Original SRS States `00`–`13` and Remediation Phases `00`–`09` are **COMPLETE**.
+- **Production Deployment Release Checklist**: Follow `docs/DEPLOYMENT.md` to configure Vercel environment variables, optionally create the MongoDB Atlas Vector Search index, and run `vercel --prod` after explicit user approval.
+- **Key Files**: `docs/DEPLOYMENT.md`, `vercel.json`, `.env.example`, `src/app/api/v1/health/route.ts`, `scripts/{sync-indexes,seed,migrate-custom-education}.ts`.

@@ -35,6 +35,21 @@ test.describe('LearnMate AI — Critical Student, Responsive & Security E2E Jour
       data: { limit: 1 },
     });
     expect(processRes.status()).toBe(401);
+
+    const deepHealthRes = await request.get('/api/v1/health?deep=1');
+    expect(deepHealthRes.status()).toBe(200);
+    const deepHealthBody = (await deepHealthRes.json()) as {
+      success: boolean;
+      data?: {
+        state?: string;
+        registeredCollections?: number;
+        checks?: { database?: { status?: string } };
+      };
+    };
+    expect(deepHealthBody.success).toBe(true);
+    expect(deepHealthBody.data?.state).toBe('13');
+    expect(deepHealthBody.data?.registeredCollections).toBe(30);
+    expect(deepHealthBody.data?.checks?.database?.status).toBe('connected');
   });
 
   test('student registers, verifies sidebar/profile navigation, navigates all remediated modules responsively & uploads a document', async ({

@@ -10,7 +10,10 @@
     "typecheck": "tsc --noEmit",
     "lint": "node scripts/lint.mjs",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "db:indexes": "node --experimental-strip-types scripts/sync-indexes.ts",
+    "db:seed": "node --experimental-strip-types scripts/seed.ts",
+    "db:migrate": "node --experimental-strip-types scripts/migrate-custom-education.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.0.1",
