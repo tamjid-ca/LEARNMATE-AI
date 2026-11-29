@@ -36,7 +36,7 @@ All required and optional environment variables are documented in [`.env.example
 
 ## 3. Vercel Configuration (`vercel.json`) & Serverless Setup
 
-- **Scheduled Cron Recovery**: `vercel.json` triggers `GET /api/v1/jobs/process?limit=10` every 5 minutes (`*/5 * * * *`) using Vercel's `Authorization: Bearer $CRON_SECRET` header (`timingSafeEqual`-verified).
+- **Scheduled Cron Recovery**: `vercel.json` triggers `GET /api/v1/jobs/process?limit=10` daily (`0 0 * * *`, Vercel Hobby-compatible; can be shortened to `*/5 * * * *` on Vercel Pro) using Vercel's `Authorization: Bearer $CRON_SECRET` header (`timingSafeEqual`-verified).
 - **Function Timeouts**: Long-running AI streaming, quiz/material/flashcard/planner generation, binary RAG ingestion/Q&A, and job processor routes are configured with `maxDuration: 60`.
 - **Binary PDF Extraction (`next.config.mjs`)**: `serverExternalPackages: ['unpdf']` ensures PDF extraction works cleanly inside Vercel Node.js functions.
 - **Security Headers**: `vercel.json` enforces `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, HSTS, and `Cache-Control: no-store` on `/api/v1/*`.

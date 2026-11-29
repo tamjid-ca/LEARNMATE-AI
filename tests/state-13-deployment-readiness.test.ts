@@ -17,7 +17,7 @@ describe('State 13 — Deployment Config, Readiness Health & Environment Hygiene
       expect.arrayContaining([
         expect.objectContaining({
           path: expect.stringContaining('/api/v1/jobs/process'),
-          schedule: '*/5 * * * *',
+          schedule: '0 0 * * *',
         }),
       ]),
     );
