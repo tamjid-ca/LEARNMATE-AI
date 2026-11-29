@@ -2,11 +2,14 @@
 
 import React, { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { InlineCitation } from '@/components/ai-elements/inline-citation';
+import type { AICitationSource } from '@/components/ai-elements/types';
 import { cn } from '@/lib/utils';
 
 interface MarkdownRendererProps {
   content: string;
   className?: string;
+  citations?: readonly AICitationSource[];
 }
 
 type BlockNode =
@@ -62,9 +65,22 @@ function CodeBlockCard({ language, code }: { language: string; code: string }) {
   );
 }
 
-function renderInlineSegments(text: string): React.ReactNode[] {
-  // Match inline code (`...`), bold (**...**), italic (*...*), or inline math ($...$)
-  const tokenRegex = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\$[^$\n]+\$)/g;
+function resolveCitationByIndex(
+  indexNumber: number,
+  citations?: readonly AICitationSource[],
+): AICitationSource | undefined {
+  if (!citations || citations.length === 0 || indexNumber < 1) return undefined;
+  return (
+    citations.find((c) => c.id === String(indexNumber)) ?? citations[indexNumber - 1]
+  );
+}
+
+function renderInlineSegments(
+  text: string,
+  citations?: readonly AICitationSource[],
+): React.ReactNode[] {
+  // Match inline code (`...`), bold (**...**), italic (*...*), inline math ($...$), or citation `[1]`
+  const tokenRegex = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\$[^$\n]+\$|\[\d{1,2}\])/g;
   const parts: React.ReactNode[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -76,7 +92,15 @@ function renderInlineSegments(text: string): React.ReactNode[] {
     }
     const token = match[0];
     const key = `inl-${keyCounter++}`;
-    if (token.startsWith('`') && token.endsWith('`')) {
+    if (/^\[\d{1,2}\]$/.test(token)) {
+      const idxNum = Number(token.slice(1, -1));
+      const matchedCitation = resolveCitationByIndex(idxNum, citations);
+      if (matchedCitation) {
+        parts.push(<InlineCitation key={key} index={idxNum} source={matchedCitation} />);
+      } else {
+        parts.push(token);
+      }
+    } else if (token.startsWith('`') && token.endsWith('`')) {
       parts.push(
         <code
           key={key}
@@ -88,13 +112,13 @@ function renderInlineSegments(text: string): React.ReactNode[] {
     } else if (token.startsWith('**') && token.endsWith('**')) {
       parts.push(
         <strong key={key} className="font-semibold text-[var(--foreground)]">
-          {renderInlineSegments(token.slice(2, -2))}
+          {renderInlineSegments(token.slice(2, -2), citations)}
         </strong>,
       );
     } else if (token.startsWith('*') && token.endsWith('*')) {
       parts.push(
         <em key={key} className="italic">
-          {renderInlineSegments(token.slice(1, -1))}
+          {renderInlineSegments(token.slice(1, -1), citations)}
         </em>,
       );
     } else if (token.startsWith('$') && token.endsWith('$')) {
@@ -275,7 +299,7 @@ function parseMarkdownBlocks(raw: string): BlockNode[] {
   return blocks;
 }
 
-export function MarkdownRenderer({ content, className }: MarkdownRendererProps) {
+export function MarkdownRenderer({ content, className, citations }: MarkdownRendererProps) {
   const blocks = parseMarkdownBlocks(content || '');
 
   return (
@@ -309,7 +333,7 @@ export function MarkdownRenderer({ content, className }: MarkdownRendererProps) 
             const Tag = `h${block.level}` as 'h1' | 'h2' | 'h3' | 'h4';
             return (
               <Tag key={key} className={headingClasses[block.level]}>
-                {renderInlineSegments(block.text)}
+                {renderInlineSegments(block.text, citations)}
               </Tag>
             );
           }
@@ -321,7 +345,7 @@ export function MarkdownRenderer({ content, className }: MarkdownRendererProps) 
                 className="my-2.5 rounded-r-xl border-l-4 border-[var(--primary)] bg-[var(--accent)]/40 px-4 py-2.5 text-sm leading-relaxed text-[var(--foreground)]"
               >
                 {block.lines.map((l, idx) => (
-                  <p key={idx}>{renderInlineSegments(l)}</p>
+                  <p key={idx}>{renderInlineSegments(l, citations)}</p>
                 ))}
               </blockquote>
             );
@@ -337,7 +361,7 @@ export function MarkdownRenderer({ content, className }: MarkdownRendererProps) 
                     <tr>
                       {block.headers.map((header, hIdx) => (
                         <th key={hIdx} className="border-b border-[var(--border)] px-3.5 py-2.5">
-                          {renderInlineSegments(header)}
+                          {renderInlineSegments(header, citations)}
                         </th>
                       ))}
                     </tr>
@@ -347,7 +371,7 @@ export function MarkdownRenderer({ content, className }: MarkdownRendererProps) 
                       <tr key={rIdx} className="hover:bg-[var(--muted)]/30">
                         {block.headers.map((_, cIdx) => (
                           <td key={cIdx} className="px-3.5 py-2.5 align-top">
-                            {renderInlineSegments(row[cIdx] ?? '')}
+                            {renderInlineSegments(row[cIdx] ?? '', citations)}
                           </td>
                         ))}
                       </tr>
@@ -362,7 +386,7 @@ export function MarkdownRenderer({ content, className }: MarkdownRendererProps) 
               <ul key={key} className="my-2 ml-5 list-disc space-y-1.5 marker:text-[var(--primary)]">
                 {block.items.map((item, idx) => (
                   <li key={idx} className="pl-1">
-                    {renderInlineSegments(item)}
+                    {renderInlineSegments(item, citations)}
                   </li>
                 ))}
               </ul>
@@ -376,7 +400,7 @@ export function MarkdownRenderer({ content, className }: MarkdownRendererProps) 
               >
                 {block.items.map((item, idx) => (
                   <li key={idx} className="pl-1">
-                    {renderInlineSegments(item)}
+                    {renderInlineSegments(item, citations)}
                   </li>
                 ))}
               </ol>
@@ -385,7 +409,7 @@ export function MarkdownRenderer({ content, className }: MarkdownRendererProps) 
           case 'paragraph':
             return (
               <p key={key} className="text-[15px] leading-7">
-                {renderInlineSegments(block.text)}
+                {renderInlineSegments(block.text, citations)}
               </p>
             );
         }

@@ -17,7 +17,16 @@ export async function POST(
     }
     const { conversationId } = await context.params;
     const body = await request.json();
-    const result = await sendTutorMessageForStudent(actor, conversationId, body);
+    const result = await sendTutorMessageForStudent(
+      actor,
+      conversationId,
+      body,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { signal: request.signal },
+    );
 
     if (result.stream) {
       return new Response(result.stream, {

@@ -108,11 +108,11 @@ export function AppShell({
       {/* Desktop Collapsible Sidebar */}
       <aside
         className={cn(
-          'hidden border-r border-[var(--border)] bg-[var(--card)] transition-all duration-200 md:flex md:flex-col',
+          'hidden border-r border-[var(--border)] bg-[var(--card)] transition-all duration-200 md:sticky md:top-0 md:flex md:h-screen md:shrink-0 md:flex-col md:overflow-hidden',
           sidebarCollapsed ? 'md:w-18' : 'md:w-68',
         )}
       >
-        <div className="flex h-16 items-center justify-between border-b border-[var(--border)] px-4">
+        <div className="flex h-16 shrink-0 items-center justify-between border-b border-[var(--border)] px-4">
           <Link href="/" className="flex items-center gap-2.5 font-bold tracking-tight">
             <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)]">
               <GraduationCap className="size-5" />
@@ -149,7 +149,7 @@ export function AppShell({
         </div>
 
         {!sidebarCollapsed ? (
-          <div className="px-3 pt-3">
+          <div className="shrink-0 px-3 pt-3">
             <div className="relative">
               <Search className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-[var(--muted-foreground)]" />
               <Input
@@ -165,7 +165,7 @@ export function AppShell({
 
         {renderNavLinks(sidebarCollapsed)}
 
-        <div className="border-t border-[var(--border)] p-3">
+        <div className="shrink-0 border-t border-[var(--border)] p-3">
           <Link
             href={mode === 'admin' ? '/dashboard' : '/admin'}
             className={cn(

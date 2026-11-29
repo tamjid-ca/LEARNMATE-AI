@@ -370,6 +370,7 @@ export const SCHEMA_REGISTRY: Record<CollectionName, CollectionBlueprint> = {
       modelId: { type: 'String' },
       isDocumentGrounded: { type: 'Boolean', defaultValue: false },
       sourceReferences: { type: 'Subdocument' },
+      toolActivitySummary: { type: 'Subdocument' },
       feedbackRating: { type: 'String', enumValues: ['helpful', 'unhelpful', 'flagged'] },
     },
     indexes: [

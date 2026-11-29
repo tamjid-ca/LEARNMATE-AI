@@ -34,8 +34,25 @@ export interface ConversationRecord {
 }
 
 export interface SourceReferenceItem {
+  id?: string;
+  sourceType?: 'curriculum' | 'document' | 'web_search' | 'web_inspected';
   title: string;
+  publisher?: string;
+  url?: string;
   locator?: string;
+  excerpt?: string;
+  publishedAt?: string;
+  retrievedAt?: string;
+  retrievalStatus?: 'verified' | 'snippet_only' | 'unavailable';
+}
+
+export interface MessageToolActivityItem {
+  toolName: string;
+  phaseLabel: string;
+  status: 'completed' | 'skipped' | 'error';
+  summary: string;
+  durationMs?: number;
+  sourcesCount?: number;
 }
 
 export interface MessageRecord {
@@ -47,6 +64,7 @@ export interface MessageRecord {
   modelId?: string;
   isDocumentGrounded: boolean;
   sourceReferences: SourceReferenceItem[];
+  toolActivitySummary?: MessageToolActivityItem[];
   feedbackRating?: 'helpful' | 'unhelpful' | 'flagged';
   createdAt: Date;
   updatedAt: Date;
@@ -200,6 +218,9 @@ function mapDocToMessage(doc: Record<string, unknown>): MessageRecord {
     sourceReferences: Array.isArray(doc.sourceReferences)
       ? (doc.sourceReferences as SourceReferenceItem[])
       : [],
+    toolActivitySummary: Array.isArray(doc.toolActivitySummary)
+      ? (doc.toolActivitySummary as MessageToolActivityItem[])
+      : undefined,
     feedbackRating: doc.feedbackRating as MessageRecord['feedbackRating'] | undefined,
     createdAt: doc.createdAt ? new Date(String(doc.createdAt)) : new Date(),
     updatedAt: doc.updatedAt ? new Date(String(doc.updatedAt)) : new Date(),
@@ -292,7 +313,12 @@ export class MongooseTutorMaterialsRepository implements TutorMaterialsRepositor
     const unsetFields: Record<string, unknown> = {};
 
     for (const [key, value] of Object.entries(patch)) {
-      if (key === 'subjectId' || key === 'chapterId' || key === 'topicId') {
+      if (
+        key === 'subjectId' ||
+        key === 'chapterId' ||
+        key === 'topicId' ||
+        key === 'uploadedMaterialId'
+      ) {
         if (typeof value === 'string' && mongoose.Types.ObjectId.isValid(value)) {
           setFields[key] = new mongoose.Types.ObjectId(value);
         } else if (value === undefined) {
@@ -378,6 +404,7 @@ export class MongooseTutorMaterialsRepository implements TutorMaterialsRepositor
       modelId: data.modelId,
       isDocumentGrounded: data.isDocumentGrounded,
       sourceReferences: data.sourceReferences,
+      ...(data.toolActivitySummary ? { toolActivitySummary: data.toolActivitySummary } : {}),
       feedbackRating: data.feedbackRating,
     });
     return mapDocToMessage(unwrapMongooseDoc(created));
@@ -612,12 +639,21 @@ export class InMemoryTutorMaterialsRepository implements TutorMaterialsRepositor
       .map((m) => ({
         ...m,
         sourceReferences: [...m.sourceReferences],
+        ...(m.toolActivitySummary ? { toolActivitySummary: [...m.toolActivitySummary] } : {}),
       }));
   }
 
   async findMessageById(id: string): Promise<MessageRecord | null> {
     const found = this.messages.get(id);
-    return found ? { ...found, sourceReferences: [...found.sourceReferences] } : null;
+    return found
+      ? {
+          ...found,
+          sourceReferences: [...found.sourceReferences],
+          ...(found.toolActivitySummary
+            ? { toolActivitySummary: [...found.toolActivitySummary] }
+            : {}),
+        }
+      : null;
   }
 
   async createMessage(
@@ -627,6 +663,7 @@ export class InMemoryTutorMaterialsRepository implements TutorMaterialsRepositor
     const record: MessageRecord = {
       ...data,
       sourceReferences: [...data.sourceReferences],
+      ...(data.toolActivitySummary ? { toolActivitySummary: [...data.toolActivitySummary] } : {}),
       id: generateHexId(),
       createdAt: now,
       updatedAt: now,

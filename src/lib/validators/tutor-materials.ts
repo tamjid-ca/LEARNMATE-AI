@@ -44,6 +44,7 @@ export const updateConversationSchema = z
     subjectId: z.string().trim().max(64).nullable().optional(),
     chapterId: z.string().trim().max(64).nullable().optional(),
     topicId: z.string().trim().max(64).nullable().optional(),
+    uploadedMaterialId: z.string().trim().max(64).nullable().optional(),
     language: z.enum(LANGUAGES).optional(),
     explanationDepth: z.enum(EXPLANATION_DEPTHS).optional(),
     customSystemPrompt: z.string().trim().max(1500).nullable().optional(),
@@ -56,6 +57,7 @@ export const updateConversationSchema = z
       v.subjectId !== undefined ||
       v.chapterId !== undefined ||
       v.topicId !== undefined ||
+      v.uploadedMaterialId !== undefined ||
       v.language !== undefined ||
       v.explanationDepth !== undefined ||
       v.customSystemPrompt !== undefined ||
@@ -69,9 +71,14 @@ export const sendTutorMessageSchema = z
     subjectId: z.string().trim().max(64).nullable().optional(),
     chapterId: z.string().trim().max(64).nullable().optional(),
     topicId: z.string().trim().max(64).nullable().optional(),
+    uploadedMaterialId: z.string().trim().max(64).nullable().optional(),
     language: z.enum(LANGUAGES).optional(),
     explanationDepth: z.enum(EXPLANATION_DEPTHS).optional(),
     customSystemPrompt: z.string().trim().max(1500).nullable().optional(),
+    overrideModelId: z.string().trim().min(2).max(120).nullable().optional(),
+    enableWebSearch: z.boolean().optional(),
+    useUploadedDocs: z.boolean().optional(),
+    regenerate: z.boolean().default(false),
     responseStyle: z.enum(TUTOR_RESPONSE_STYLES).default('explanation'),
     stream: z.boolean().default(false),
   })
